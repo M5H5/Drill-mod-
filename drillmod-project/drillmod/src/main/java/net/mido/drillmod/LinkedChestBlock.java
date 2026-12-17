@@ -4,6 +4,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.Containers;
 import net.minecraft.world.InteractionResult;
@@ -40,7 +41,9 @@ public class LinkedChestBlock extends BaseEntityBlock {
 		if (player.isShiftKeyDown()) {
 			if (level instanceof ServerLevel sl && level.getBlockEntity(pos) instanceof LinkedChestBlockEntity be) {
 				be.revert(sl);
-				player.displayClientMessage(Component.literal("Chest unlinked from the Smart Drill."), true);
+				if (player instanceof ServerPlayer sp) {
+					sp.sendSystemMessage(Component.literal("Chest unlinked from the Smart Drill."), true);
+				}
 			}
 			return InteractionResult.SUCCESS;
 		}

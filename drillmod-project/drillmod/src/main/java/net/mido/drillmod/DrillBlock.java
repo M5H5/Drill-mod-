@@ -5,6 +5,7 @@ import java.util.List;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.NonNullList;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Containers;
@@ -77,10 +78,10 @@ public class DrillBlock extends BaseEntityBlock {
 			if (smart) {
 				ItemContainerContents saved = stack.get(DataComponents.CONTAINER);
 				if (saved != null) {
-					List<ItemStack> list = new ArrayList<>();
-					saved.stream().forEach(s -> list.add(s.copy()));
-					for (int i = 0; i < list.size() && i < DrillBlockEntity.SIZE; i++) {
-						be.inventory.setItem(i, list.get(i));
+					NonNullList<ItemStack> list = NonNullList.withSize(DrillBlockEntity.SIZE, ItemStack.EMPTY);
+					saved.copyInto(list);
+					for (int i = 0; i < DrillBlockEntity.SIZE; i++) {
+						be.inventory.setItem(i, list.get(i).copy());
 					}
 				}
 			}

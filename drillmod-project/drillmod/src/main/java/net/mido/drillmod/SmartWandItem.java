@@ -7,6 +7,7 @@ import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
@@ -83,6 +84,8 @@ public class SmartWandItem extends Item {
 	}
 
 	private static void say(Player player, String text) {
-		player.displayClientMessage(Component.literal(text), true);
+		if (player instanceof ServerPlayer sp) {
+			sp.sendSystemMessage(Component.literal(text), true);
+		}
 	}
 }

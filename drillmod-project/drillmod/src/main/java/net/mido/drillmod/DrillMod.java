@@ -40,14 +40,14 @@ public class DrillMod implements ModInitializer {
 	public record Ore(String name, Predicate<BlockState> test) { }
 
 	public static final List<Ore> ORES = List.of(
-			new Ore("Coal", s -> s.is(BlockTags.COAL_ORES)),
+			new Ore("Coal", s -> s.is(Blocks.COAL_ORE) || s.is(Blocks.DEEPSLATE_COAL_ORE)),
 			new Ore("Iron", s -> s.is(BlockTags.IRON_ORES)),
 			new Ore("Copper", s -> s.is(BlockTags.COPPER_ORES)),
 			new Ore("Gold", s -> s.is(BlockTags.GOLD_ORES)),
-			new Ore("Redstone", s -> s.is(BlockTags.REDSTONE_ORES)),
-			new Ore("Lapis", s -> s.is(BlockTags.LAPIS_ORES)),
-			new Ore("Diamond", s -> s.is(BlockTags.DIAMOND_ORES)),
-			new Ore("Emerald", s -> s.is(BlockTags.EMERALD_ORES)),
+			new Ore("Redstone", s -> s.is(Blocks.REDSTONE_ORE) || s.is(Blocks.DEEPSLATE_REDSTONE_ORE)),
+			new Ore("Lapis", s -> s.is(Blocks.LAPIS_ORE) || s.is(Blocks.DEEPSLATE_LAPIS_ORE)),
+			new Ore("Diamond", s -> s.is(Blocks.DIAMOND_ORE) || s.is(Blocks.DEEPSLATE_DIAMOND_ORE)),
+			new Ore("Emerald", s -> s.is(Blocks.EMERALD_ORE) || s.is(Blocks.DEEPSLATE_EMERALD_ORE)),
 			new Ore("Quartz", s -> s.is(Blocks.NETHER_QUARTZ_ORE)),
 			new Ore("Ancient Debris", s -> s.is(Blocks.ANCIENT_DEBRIS)));
 
