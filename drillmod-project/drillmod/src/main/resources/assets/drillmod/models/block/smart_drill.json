@@ -1,0 +1,12 @@
+{
+ "parent": "minecraft:block/cube",
+ "textures": {
+  "particle": "drillmod:block/smart_drill_side",
+  "north": "drillmod:block/smart_drill_front",
+  "south": "drillmod:block/smart_drill_side",
+  "east": "drillmod:block/smart_drill_side",
+  "west": "drillmod:block/smart_drill_side",
+  "up": "drillmod:block/smart_drill_top",
+  "down": "drillmod:block/smart_drill_top"
+ }
+}

@@ -1,0 +1,17 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "category": "misc",
+ "pattern": [
+  "BBB",
+  "BDB",
+  "BBB"
+ ],
+ "key": {
+  "B": "minecraft:diamond_block",
+  "D": "drillmod:drill"
+ },
+ "result": {
+  "id": "drillmod:smart_drill",
+  "count": 1
+ }
+}

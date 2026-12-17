@@ -1,0 +1,9 @@
+{
+ "block.drillmod.drill": "Drill",
+ "item.drillmod.drill": "Drill",
+ "block.drillmod.smart_drill": "Smart Drill",
+ "item.drillmod.smart_drill": "Smart Drill",
+ "block.drillmod.linked_chest": "Linked Chest",
+ "item.drillmod.linked_chest": "Linked Chest",
+ "item.drillmod.smart_wand": "Smart Wand"
+}

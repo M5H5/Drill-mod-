@@ -1,0 +1,27 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "drillmod:block/drill"
+  },
+  "facing=east": {
+   "model": "drillmod:block/drill",
+   "y": 90
+  },
+  "facing=south": {
+   "model": "drillmod:block/drill",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "drillmod:block/drill",
+   "y": 270
+  },
+  "facing=up": {
+   "model": "drillmod:block/drill",
+   "x": 270
+  },
+  "facing=down": {
+   "model": "drillmod:block/drill",
+   "x": 90
+  }
+ }
+}

@@ -1,0 +1,75 @@
+package net.mido.drillmod;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.Containers;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.MenuProvider;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BaseEntityBlock;
+import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+
+/** A chest that is linked to a Smart Drill. Glows, sparkles, and has drill controls in its screen. */
+public class LinkedChestBlock extends BaseEntityBlock {
+	public LinkedChestBlock(Properties properties) {
+		super(properties);
+	}
+
+	@Override
+	public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
+		return new LinkedChestBlockEntity(pos, state);
+	}
+
+	@Override
+	public RenderShape getRenderShape(BlockState state) {
+		return RenderShape.MODEL;
+	}
+
+	@Override
+	public InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+		if (level.isClientSide()) {
+			return InteractionResult.SUCCESS;
+		}
+		if (player.isShiftKeyDown()) {
+			if (level instanceof ServerLevel sl && level.getBlockEntity(pos) instanceof LinkedChestBlockEntity be) {
+				be.revert(sl);
+				player.displayClientMessage(Component.literal("Chest unlinked from the Smart Drill."), true);
+			}
+			return InteractionResult.SUCCESS;
+		}
+		MenuProvider menu = state.getMenuProvider(level, pos);
+		if (menu != null) {
+			player.openMenu(menu);
+		}
+		return InteractionResult.SUCCESS;
+	}
+
+	@Override
+	public void animateTick(BlockState state, Level level, BlockPos pos, RandomSource random) {
+		if (random.nextInt(6) == 0) {
+			level.addParticle(ParticleTypes.END_ROD,
+					pos.getX() + random.nextDouble(), pos.getY() + 1.05, pos.getZ() + random.nextDouble(),
+					0.0, 0.02, 0.0);
+		}
+	}
+
+	@Override
+	public void affectNeighborsAfterRemoval(BlockState state, ServerLevel level, BlockPos pos, boolean moved) {
+		if (level.getBlockEntity(pos) instanceof LinkedChestBlockEntity be) {
+			Containers.dropContents(level, pos, be.inventory);
+			DrillBlockEntity drill = be.drill();
+			if (drill != null) {
+				drill.linkedChest = null;
+				drill.setChanged();
+			}
+		}
+		super.affectNeighborsAfterRemoval(state, level, pos, moved);
+	}
+}

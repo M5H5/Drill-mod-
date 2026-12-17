@@ -1,0 +1,20 @@
+{
+	"schemaVersion": 1,
+	"id": "drillmod",
+	"version": "${version}",
+	"name": "Drill Mod",
+	"description": "A fuel-powered Drill and a Smart Drill that hunts ores, bridges gaps and links to chests with the Smart Wand.",
+	"authors": ["Mido"],
+	"license": "CC0-1.0",
+	"environment": "*",
+	"entrypoints": {
+		"main": ["net.mido.drillmod.DrillMod"],
+		"client": ["net.mido.drillmod.DrillModClient"]
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

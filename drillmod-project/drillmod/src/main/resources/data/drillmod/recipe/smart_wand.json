@@ -1,0 +1,17 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "category": "misc",
+ "pattern": [
+  " E ",
+  " S ",
+  " S "
+ ],
+ "key": {
+  "E": "minecraft:ender_pearl",
+  "S": "minecraft:stick"
+ },
+ "result": {
+  "id": "drillmod:smart_wand",
+  "count": 1
+ }
+}

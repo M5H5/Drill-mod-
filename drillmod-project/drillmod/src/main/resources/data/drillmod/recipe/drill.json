@@ -1,0 +1,19 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "category": "misc",
+ "pattern": [
+  "IPI",
+  "ICI",
+  "IFI"
+ ],
+ "key": {
+  "I": "minecraft:iron_ingot",
+  "P": "minecraft:diamond_pickaxe",
+  "C": "minecraft:chest",
+  "F": "minecraft:furnace"
+ },
+ "result": {
+  "id": "drillmod:drill",
+  "count": 1
+ }
+}
