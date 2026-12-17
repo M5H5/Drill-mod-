@@ -19,9 +19,7 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 	private final List<Button> oreButtons = new ArrayList<>();
 
 	public DrillScreen(DrillMenu menu, Inventory inventory, Component title) {
-		super(menu, inventory, title);
-		this.imageHeight = 114 + ROWS * 18;
-		this.inventoryLabelY = this.imageHeight - 94;
+		super(menu, inventory, title, 176, 114 + ROWS * 18);
 	}
 
 	@Override

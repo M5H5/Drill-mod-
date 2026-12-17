@@ -16,9 +16,7 @@ public class LinkedChestScreen extends AbstractContainerScreen<LinkedChestMenu> 
 	private Button storeButton;
 
 	public LinkedChestScreen(LinkedChestMenu menu, Inventory inventory, Component title) {
-		super(menu, inventory, title);
-		this.imageHeight = 114 + ROWS * 18;
-		this.inventoryLabelY = this.imageHeight - 94;
+		super(menu, inventory, title, 176, 114 + ROWS * 18);
 	}
 
 	@Override
