@@ -45,7 +45,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	private static final int SCAN_RADIUS = 12;
 	private static final Set<Item> FILLER = Set.of(Items.COBBLESTONE, Items.COBBLED_DEEPSLATE, Items.STONE,
 			Items.DEEPSLATE, Items.DIRT, Items.NETHERRACK, Items.ANDESITE, Items.DIORITE, Items.GRANITE,
-			Items.TUFF, Items.BLACKSTONE, Items.COBBLED_DEEPSLATE);
+			Items.TUFF, Items.BLACKSTONE);
 
 	/** Shared with the block entity this drill moves into, so open screens keep working. */
 	public SimpleContainer inventory = new SimpleContainer(SIZE);
