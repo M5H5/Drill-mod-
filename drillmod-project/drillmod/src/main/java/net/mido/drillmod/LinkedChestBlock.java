@@ -55,6 +55,23 @@ public class LinkedChestBlock extends BaseEntityBlock {
 	}
 
 	@Override
+	public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
+		if (!level.isClientSide() && level.getBlockEntity(pos) instanceof LinkedChestBlockEntity be) {
+			if (!player.isCreative()) {
+				Containers.dropContents(level, pos, be.inventory);
+			}
+			be.inventory.clearContent();
+			DrillBlockEntity drill = be.drill();
+			if (drill != null) {
+				drill.linkedChest = null;
+				drill.setChanged();
+			}
+			be.drillPos = null;
+		}
+		return super.playerWillDestroy(level, pos, state, player);
+	}
+
+	@Override
 	public void animateTick(BlockState state, Level level, BlockPos pos, RandomSource random) {
 		if (random.nextInt(6) == 0) {
 			level.addParticle(ParticleTypes.END_ROD,

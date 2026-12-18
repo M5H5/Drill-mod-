@@ -77,7 +77,28 @@ public class SmartWandItem extends Item {
 					say(player, "Chest unlinked from the Smart Drill.");
 				}
 			} else {
-				say(player, "This chest is linked. Shift + right-click to unlink it.");
+				BlockPos pendingDrill = PENDING.get(player.getUUID());
+				if (pendingDrill != null && serverLevel.getBlockEntity(pendingDrill) instanceof DrillBlockEntity drill
+						&& serverLevel.getBlockEntity(pos) instanceof LinkedChestBlockEntity chest) {
+					// Move this chest's link to the selected drill.
+					if (drill.linkedChest != null && !drill.linkedChest.equals(pos)
+							&& serverLevel.getBlockEntity(drill.linkedChest) instanceof LinkedChestBlockEntity old) {
+						old.revert(serverLevel);
+					}
+					DrillBlockEntity previous = chest.drill();
+					if (previous != null && previous != drill) {
+						previous.linkedChest = null;
+						previous.setChanged();
+					}
+					chest.drillPos = pendingDrill.immutable();
+					chest.setChanged();
+					drill.linkedChest = pos.immutable();
+					drill.setChanged();
+					PENDING.remove(player.getUUID());
+					say(player, "Chest linked to the Smart Drill!");
+				} else {
+					say(player, "Linked chest. To link it to a drill: wand on the drill, then on this chest. Shift + right-click unlinks.");
+				}
 			}
 		}
 		return InteractionResult.SUCCESS;

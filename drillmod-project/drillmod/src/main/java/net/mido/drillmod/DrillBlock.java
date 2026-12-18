@@ -102,21 +102,32 @@ public class DrillBlock extends BaseEntityBlock {
 
 	@Override
 	public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
-		if (!level.isClientSide() && smart && level.getBlockEntity(pos) instanceof DrillBlockEntity be) {
-			// The Smart Drill keeps everything inside when you pick it up.
-			if (!player.isCreative()) {
-				ItemStack drop = new ItemStack(DrillMod.SMART_DRILL_ITEM);
-				List<ItemStack> list = new ArrayList<>();
-				for (int i = 0; i < DrillBlockEntity.SIZE; i++) {
-					list.add(be.inventory.getItem(i).copy());
+		if (!level.isClientSide() && level.getBlockEntity(pos) instanceof DrillBlockEntity be) {
+			if (smart) {
+				// The Smart Drill keeps everything inside when you pick it up.
+				if (!player.isCreative()) {
+					ItemStack drop = new ItemStack(DrillMod.SMART_DRILL_ITEM);
+					List<ItemStack> list = new ArrayList<>();
+					for (int i = 0; i < DrillBlockEntity.SIZE; i++) {
+						list.add(be.inventory.getItem(i).copy());
+					}
+					drop.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(list));
+					Block.popResource(level, pos, drop);
 				}
-				drop.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(list));
-				Block.popResource(level, pos, drop);
+				be.dropHandled = true;
+			} else if (!player.isCreative()) {
+				// Regular drill: contents spill out.
+				Containers.dropContents(level, pos, be.inventory);
 			}
 			for (int i = 0; i < DrillBlockEntity.SIZE; i++) {
 				be.inventory.setItem(i, ItemStack.EMPTY);
 			}
-			be.dropHandled = true;
+			// Cut the link: the chest turns back into a normal chest (keeping its items).
+			if (be.linkedChest != null && level instanceof ServerLevel serverLevel
+					&& level.getBlockEntity(be.linkedChest) instanceof LinkedChestBlockEntity chest) {
+				be.linkedChest = null;
+				chest.revert(serverLevel);
+			}
 		}
 		return super.playerWillDestroy(level, pos, state, player);
 	}
