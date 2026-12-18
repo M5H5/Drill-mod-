@@ -31,4 +31,9 @@ public final class FuelUtil {
 		if (stack.is(ItemTags.LOGS) || stack.is(ItemTags.PLANKS) || stack.is(Items.BAMBOO_BLOCK)) return 70;
 		return 50; // sticks, bamboo
 	}
+
+	/** Fuel the drill may pull from its linked chests by itself (wood is excluded so it never burns bridge blocks). */
+	public static boolean isChestFuel(ItemStack stack) {
+		return burnTicks(stack) > 0 && speedPercent(stack) >= 85;
+	}
 }

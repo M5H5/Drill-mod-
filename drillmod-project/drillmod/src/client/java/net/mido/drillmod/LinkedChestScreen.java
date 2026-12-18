@@ -10,10 +10,11 @@ import net.minecraft.world.entity.player.Inventory;
 
 public class LinkedChestScreen extends AbstractContainerScreen<LinkedChestMenu> {
 	private static final Identifier TEXTURE = Identifier.withDefaultNamespace("textures/gui/container/generic_54.png");
-	private static final int ROWS = 5;
+	private static final int ROWS = 6;
 
 	private Button driveButton;
 	private Button storeButton;
+	private Button statusButton;
 
 	public LinkedChestScreen(LinkedChestMenu menu, Inventory inventory, Component title) {
 		super(menu, inventory, title, 176, 114 + ROWS * 18);
@@ -26,22 +27,49 @@ public class LinkedChestScreen extends AbstractContainerScreen<LinkedChestMenu> 
 				.pos(this.leftPos + 6, this.topPos + 17).size(164, 18).build());
 		storeButton = addRenderableWidget(Button.builder(Component.literal("Store items in this chest"), b -> press(1))
 				.pos(this.leftPos + 6, this.topPos + 35).size(164, 18).build());
+		// Row 2: the drill's fuel slot (left) + why it works / stopped.
+		statusButton = addRenderableWidget(Button.builder(Component.literal(""), b -> { })
+				.pos(this.leftPos + 28, this.topPos + 53).size(142, 18).build());
+		statusButton.active = false;
 	}
 
 	private void press(int id) {
 		this.minecraft.gameMode.handleInventoryButtonClick(this.menu.containerId, id);
 	}
 
+	private String statusText() {
+		int mode = menu.drillMode();
+		if (mode < 0) {
+			return "No drill connected";
+		}
+		if (mode == DrillBlockEntity.MODE_RETURN && menu.drillStatus() == DrillBlockEntity.ST_OK) {
+			return "Returning";
+		}
+		return switch (menu.drillStatus()) {
+			case DrillBlockEntity.ST_NO_FUEL -> "Stopped: no fuel";
+			case DrillBlockEntity.ST_FULL -> "Stopped: inventory full";
+			case DrillBlockEntity.ST_LAVA -> "Stopped: lava ahead";
+			case DrillBlockEntity.ST_WATER -> "Stopped: water ahead";
+			case DrillBlockEntity.ST_BLOCKED -> "Stopped: path blocked";
+			case DrillBlockEntity.ST_NEEDS_BLOCKS -> "Stopped: needs blocks";
+			case DrillBlockEntity.ST_ARRIVED -> "Back at its start";
+			case DrillBlockEntity.ST_STOPPED -> "Stopped by you";
+			default -> mode == DrillBlockEntity.MODE_IDLE ? "Stopped" : "Working";
+		};
+	}
+
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
 		int mode = menu.drillMode();
+		boolean bridge = menu.bridgeDrill();
 		driveButton.setMessage(Component.literal(switch (mode) {
-			case DrillBlockEntity.MODE_WORK -> "Return the drill";
+			case DrillBlockEntity.MODE_WORK -> bridge ? "Stop the bridge builder" : "Return the drill";
 			case DrillBlockEntity.MODE_RETURN -> "Drill is returning...";
-			case DrillBlockEntity.MODE_IDLE -> "Start the drill";
+			case DrillBlockEntity.MODE_IDLE -> bridge ? "Start the bridge builder" : "Start the drill";
 			default -> "No drill connected";
 		}));
 		storeButton.setMessage(Component.literal("Store items in this chest: " + (menu.storeHere() ? "ON" : "OFF")));
+		statusButton.setMessage(Component.literal("Fuel " + menu.fuelPercent() + "%  |  " + statusText()));
 		extractBackground(graphics, mouseX, mouseY, partialTick);
 		super.extractRenderState(graphics, mouseX, mouseY, partialTick);
 		extractTooltip(graphics, mouseX, mouseY);

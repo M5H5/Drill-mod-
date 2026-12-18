@@ -369,6 +369,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			return;
 		}
 		if (be.burnTime <= 0) {
+			be.pullFuelFromChests(serverLevel);
 			ItemStack fuel = be.inventory.getItem(FUEL_SLOT);
 			int ticks = FuelUtil.burnTicks(fuel);
 			if (ticks > 0) {
@@ -405,6 +406,25 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		int base = be.isSmart() ? 10 : 14;
 		be.cooldown = Math.max(3, base * 100 / Math.max(30, be.burnSpeed));
 		be.step(serverLevel, pos, state);
+	}
+
+	/** Fuel slot empty? Take one coal / charcoal / coal block / blaze rod / kelp block from the linked chests. */
+	private void pullFuelFromChests(ServerLevel level) {
+		if (!inventory.getItem(FUEL_SLOT).isEmpty()) {
+			return;
+		}
+		for (LinkedChestBlockEntity chest : chests(level)) {
+			for (int i = 0; i < LinkedChestBlockEntity.SIZE; i++) {
+				ItemStack s = chest.inventory.getItem(i);
+				if (!s.isEmpty() && FuelUtil.isChestFuel(s)) {
+					inventory.setItem(FUEL_SLOT, s.split(1));
+					if (s.isEmpty()) {
+						chest.inventory.setItem(i, ItemStack.EMPTY);
+					}
+					return;
+				}
+			}
+		}
 	}
 
 	private void stopWith(int why) {

@@ -21,6 +21,7 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 	private Button startButton;
 	private Button statusButton;
 	private Button botButton;
+	private Button widthButton;
 	private final List<Button> oreButtons = new ArrayList<>();
 	private final List<Button> directionButtons = new ArrayList<>();
 	private final List<Button> styleButtons = new ArrayList<>();
@@ -58,6 +59,8 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 				styleButtons.add(addRenderableWidget(Button.builder(Component.literal(BridgeStyle.byIndex(i).label()), b -> press(id))
 						.pos(this.leftPos + this.imageWidth + 4, this.topPos + 14 + i * 17).size(118, 16).build()));
 			}
+			widthButton = addRenderableWidget(Button.builder(Component.literal("Width: 3"), b -> press(DrillMenu.WIDTH_BUTTON))
+					.pos(this.leftPos + this.imageWidth + 4, this.topPos + 14 + BridgeStyle.values().length * 17).size(118, 16).build());
 		}
 		if (menu.smartLayout()) {
 			// Right side: the Auto mine bot switch, then the ore list (max 5 ores, each gets a reserved slot).
@@ -106,6 +109,9 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 			String label = BridgeStyle.byIndex(i).label();
 			styleButtons.get(i).setMessage(Component.literal(menu.style() == i ? "> " + label + " <" : label));
 		}
+		if (widthButton != null) {
+			widthButton.setMessage(Component.literal("Width: " + (3 + 2 * menu.width()) + " blocks"));
+		}
 		if (botButton != null) {
 			botButton.setMessage(Component.literal("Auto mine bot: " + (menu.bot() ? "ON" : "OFF")));
 		}
@@ -131,7 +137,7 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 	private void drawBridgeInfo(GuiGraphicsExtractor graphics) {
 		int x = this.leftPos + this.imageWidth + 4;
 		graphics.text(this.font, Component.literal("Choose a bridge:"), x, this.topPos + 2, 0xFFFFFFFF, true);
-		int y = this.topPos + 14 + BridgeStyle.values().length * 17 + 6;
+		int y = this.topPos + 14 + (BridgeStyle.values().length + 1) * 17 + 6;
 		graphics.text(this.font, Component.literal("Put these blocks in the drill:"), x, y, 0xFFFFFFFF, true);
 		y += 12;
 		BridgeStyle style = BridgeStyle.byIndex(menu.style());

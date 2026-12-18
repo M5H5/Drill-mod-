@@ -89,6 +89,12 @@ public class LinkedChestBlockEntity extends BlockEntity implements ExtendedMenuP
 		}
 	}
 
+	/** The drill's own inventory, so the chest screen can show and fill its fuel slot. */
+	public net.minecraft.world.Container fuelContainer() {
+		DrillBlockEntity d = drill();
+		return d != null ? d.inventory : new SimpleContainer(DrillBlockEntity.SIZE);
+	}
+
 	public ContainerData data() {
 		return new ContainerData() {
 			@Override
@@ -100,6 +106,9 @@ public class LinkedChestBlockEntity extends BlockEntity implements ExtendedMenuP
 				return switch (i) {
 					case 0 -> d.mode;
 					case 1 -> d.useLinked ? 1 : 0;
+					case 2 -> d.isBridge() ? 1 : 0;
+					case 3 -> d.status;
+					case 4 -> d.burnTotal > 0 ? d.burnTime * 100 / d.burnTotal : 0;
 					default -> 0;
 				};
 			}
@@ -110,7 +119,7 @@ public class LinkedChestBlockEntity extends BlockEntity implements ExtendedMenuP
 
 			@Override
 			public int getCount() {
-				return 2;
+				return 5;
 			}
 		};
 	}
@@ -122,7 +131,7 @@ public class LinkedChestBlockEntity extends BlockEntity implements ExtendedMenuP
 
 	@Override
 	public AbstractContainerMenu createMenu(int containerId, Inventory playerInventory, Player player) {
-		return new LinkedChestMenu(containerId, playerInventory, inventory, data(), this);
+		return new LinkedChestMenu(containerId, playerInventory, inventory, fuelContainer(), data(), this);
 	}
 
 	@Override

@@ -45,11 +45,12 @@ public class SmartWandItem extends Item {
 		}
 
 		if (isDrill) {
-			if (!((DrillBlock) state.getBlock()).smart) {
-				say(player, "Only the Smart Drill can be linked to a chest.");
+			DrillBlock db = (DrillBlock) state.getBlock();
+			if (!db.smart && !db.bridge) {
+				say(player, "Only the Smart Drill and the Bridge Builder can be linked to a chest.");
 			} else {
 				PENDING.put(player.getUUID(), pos.immutable());
-				say(player, "Smart Drill selected. Now right-click a chest (up to " + DrillBlockEntity.MAX_CHESTS + ").");
+				say(player, (db.bridge ? "Bridge Builder" : "Smart Drill") + " selected. Now right-click a chest (up to " + DrillBlockEntity.MAX_CHESTS + ").");
 			}
 		} else if (isChest) {
 			BlockPos drillPos = PENDING.get(player.getUUID());
