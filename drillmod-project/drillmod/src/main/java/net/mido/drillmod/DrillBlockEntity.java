@@ -36,13 +36,15 @@ import net.fabricmc.fabric.api.menu.v1.ExtendedMenuProvider;
 public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvider<BlockPos> {
 	public static final int STORAGE = 27;
 	public static final int FUEL_SLOT = 27;
-	public static final int SIZE = 28;
+	public static final int ORE_BASE = 28;   // 5 reserved ore slots: 28..32
+	public static final int ORE_SLOTS = 5;
+	public static final int SIZE = 33;
 
 	public static final int MODE_IDLE = 0, MODE_WORK = 1, MODE_RETURN = 2;
 	public static final int ST_OK = 0, ST_NO_FUEL = 1, ST_FULL = 2, ST_LAVA = 3, ST_BLOCKED = 4,
-			ST_NEEDS_BLOCKS = 5, ST_STOPPED = 6, ST_ARRIVED = 7;
+			ST_NEEDS_BLOCKS = 5, ST_STOPPED = 6, ST_ARRIVED = 7, ST_WATER = 8;
 
-	private static final int SCAN_RADIUS = 12;
+	private static final int SCAN_RADIUS = 16;
 	private static final Set<Item> FILLER = Set.of(Items.COBBLESTONE, Items.COBBLED_DEEPSLATE, Items.STONE,
 			Items.DEEPSLATE, Items.DIRT, Items.NETHERRACK, Items.ANDESITE, Items.DIORITE, Items.GRANITE,
 			Items.TUFF, Items.BLACKSTONE);
@@ -55,6 +57,10 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	public int status = ST_OK;
 	public int cooldown;
 	public int oreMask;
+	public int[] oreSlot = {-1, -1, -1, -1, -1};
+	public boolean botMode;
+	public int stepCount;
+	public int scanCooldown;
 	public BlockPos origin;
 	public Direction originFacing = Direction.NORTH;
 	public BlockPos linkedChest;
@@ -108,6 +114,74 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		setChanged();
 	}
 
+	/** Select / unselect an ore. Each selected ore gets its own reserved slot (max 5). */
+	public void toggleOre(int ore) {
+		for (int k = 0; k < ORE_SLOTS; k++) {
+			if (oreSlot[k] == ore) {
+				oreSlot[k] = -1;
+				recomputeOreMask();
+				return;
+			}
+		}
+		int pick = -1;
+		for (int k = 0; k < ORE_SLOTS; k++) {
+			if (oreSlot[k] == -1) {
+				if (inventory.getItem(ORE_BASE + k).isEmpty()) {
+					pick = k;
+					break;
+				}
+				if (pick == -1) {
+					pick = k;
+				}
+			}
+		}
+		if (pick >= 0) {
+			oreSlot[pick] = ore;
+		}
+		recomputeOreMask();
+	}
+
+	private void recomputeOreMask() {
+		oreMask = 0;
+		for (int k = 0; k < ORE_SLOTS; k++) {
+			if (oreSlot[k] >= 0) {
+				oreMask |= 1 << oreSlot[k];
+			}
+		}
+		target = null;
+		setChanged();
+	}
+
+	private int packSlots(int from, int to) {
+		int v = 0;
+		for (int k = from; k < to; k++) {
+			v |= ((oreSlot[k] + 1) & 15) << (4 * (k - from));
+		}
+		return v;
+	}
+
+	/** What each ore drops (no silk touch). */
+	private static boolean dropsOf(int ore, Item item) {
+		return switch (ore) {
+			case 0 -> item == Items.COAL;
+			case 1 -> item == Items.RAW_IRON;
+			case 2 -> item == Items.RAW_COPPER;
+			case 3 -> item == Items.RAW_GOLD || item == Items.GOLD_NUGGET;
+			case 4 -> item == Items.REDSTONE;
+			case 5 -> item == Items.LAPIS_LAZULI;
+			case 6 -> item == Items.DIAMOND;
+			case 7 -> item == Items.EMERALD;
+			case 8 -> item == Items.QUARTZ;
+			case 9 -> item == Items.ANCIENT_DEBRIS;
+			default -> false;
+		};
+	}
+
+	private static boolean isTorch(BlockState s) {
+		return s.is(Blocks.TORCH) || s.is(Blocks.WALL_TORCH) || s.is(Blocks.SOUL_TORCH)
+				|| s.is(Blocks.SOUL_WALL_TORCH) || s.is(Blocks.REDSTONE_TORCH) || s.is(Blocks.REDSTONE_WALL_TORCH);
+	}
+
 	// ------------------------------------------------------------ menu
 
 	public ContainerData data() {
@@ -123,6 +197,10 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 					case 4 -> b.linkedChest != null ? 1 : 0;
 					case 5 -> b.useLinked ? 1 : 0;
 					case 6 -> b.isSmart() ? 1 : 0;
+					case 7 -> b.getBlockState().getValue(DrillBlock.FACING).get3DDataValue();
+					case 8 -> b.packSlots(0, 3);
+					case 9 -> b.packSlots(3, 5);
+					case 10 -> b.botMode ? 1 : 0;
 					default -> 0;
 				};
 			}
@@ -133,7 +211,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 
 			@Override
 			public int getCount() {
-				return 7;
+				return 11;
 			}
 		};
 	}
@@ -169,6 +247,12 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		data.store("status", Codec.INT, status);
 		data.store("ore_mask", Codec.INT, oreMask);
 		data.store("use_linked", Codec.BOOL, useLinked);
+		data.store("bot_mode", Codec.BOOL, botMode);
+		List<Integer> slots = new ArrayList<>();
+		for (int k = 0; k < ORE_SLOTS; k++) {
+			slots.add(oreSlot[k]);
+		}
+		data.store("ore_slots", Codec.INT.listOf(), slots);
 		data.store("origin_facing", Codec.INT, originFacing.get3DDataValue());
 		if (origin != null) {
 			data.store("origin", BlockPos.CODEC, origin);
@@ -191,6 +275,17 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		status = data.read("status", Codec.INT).orElse(ST_OK);
 		oreMask = data.read("ore_mask", Codec.INT).orElse(0);
 		useLinked = data.read("use_linked", Codec.BOOL).orElse(true);
+		botMode = data.read("bot_mode", Codec.BOOL).orElse(false);
+		List<Integer> slots = data.read("ore_slots", Codec.INT.listOf()).orElse(List.of());
+		for (int k = 0; k < ORE_SLOTS; k++) {
+			oreSlot[k] = k < slots.size() ? slots.get(k) : -1;
+		}
+		oreMask = 0;
+		for (int k = 0; k < ORE_SLOTS; k++) {
+			if (oreSlot[k] >= 0) {
+				oreMask |= 1 << oreSlot[k];
+			}
+		}
 		originFacing = Direction.from3DDataValue(data.read("origin_facing", Codec.INT).orElse(2));
 		origin = data.read("origin", BlockPos.CODEC).orElse(null);
 		linkedChest = data.read("linked_chest", BlockPos.CODEC).orElse(null);
@@ -204,6 +299,10 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		status = o.status;
 		cooldown = o.cooldown;
 		oreMask = o.oreMask;
+		oreSlot = o.oreSlot;
+		botMode = o.botMode;
+		stepCount = o.stepCount;
+		scanCooldown = o.scanCooldown;
 		origin = o.origin;
 		originFacing = o.originFacing;
 		linkedChest = o.linkedChest;
@@ -286,6 +385,9 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			stopWith(ST_NEEDS_BLOCKS);
 			return;
 		}
+		if (++stepCount % 6 == 0) {
+			placeTorchBehind(level, pos, chosen);
+		}
 		mineSlice(level, pos, chosen);
 		moveInto(level, pos, state, chosen);
 	}
@@ -302,7 +404,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			addDirectionsToward(list, origin.subtract(pos));
 			return list;
 		}
-		if (oreMask != 0) {
+		if (botMode && oreMask != 0) {
 			BlockPos t = findTarget(level, pos);
 			if (t != null) {
 				addDirectionsToward(list, t.subtract(pos));
@@ -348,6 +450,11 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			return target;
 		}
 		target = null;
+		if (scanCooldown > 0) {
+			scanCooldown--;
+			return null;
+		}
+		scanCooldown = 4;
 		double best = Double.MAX_VALUE;
 		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
 		for (int x = -SCAN_RADIUS; x <= SCAN_RADIUS; x++) {
@@ -404,10 +511,16 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			if (level.getFluidState(c).is(FluidTags.LAVA)) {
 				return ST_LAVA;
 			}
+			if (level.getFluidState(c).is(FluidTags.WATER)) {
+				return ST_WATER;
+			}
+		}
+		if (isTorch(level.getBlockState(front))) {
+			return ST_BLOCKED; // never break a torch that is in the way
 		}
 		for (BlockPos c : plane(front, dir, 1)) {
 			BlockState s = level.getBlockState(c);
-			if (s.isAir()) {
+			if (s.isAir() || isTorch(s)) {
 				continue;
 			}
 			if (s.getDestroySpeed(level, c) < 0 || s.hasBlockEntity()) {
@@ -423,7 +536,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		ItemStack tool = new ItemStack(Items.DIAMOND_PICKAXE);
 		for (BlockPos c : plane(pos.relative(dir), dir, 1)) {
 			BlockState s = level.getBlockState(c);
-			if (s.isAir() || s.getBlock() instanceof LiquidBlock) {
+			if (s.isAir() || s.getBlock() instanceof LiquidBlock || isTorch(s)) {
 				continue;
 			}
 			List<ItemStack> drops = Block.getDrops(s, level, c, level.getBlockEntity(c), null, tool);
@@ -503,8 +616,8 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 
 	// ------------------------------------------------------------ storage
 
-	private static ItemStack insert(Container c, int slots, ItemStack stack) {
-		for (int i = 0; i < slots && !stack.isEmpty(); i++) {
+	private static ItemStack insert(Container c, int from, int to, ItemStack stack) {
+		for (int i = from; i < to && !stack.isEmpty(); i++) {
 			ItemStack s = c.getItem(i);
 			if (!s.isEmpty() && ItemStack.isSameItemSameComponents(s, stack)) {
 				int room = s.getMaxStackSize() - s.getCount();
@@ -515,7 +628,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 				}
 			}
 		}
-		for (int i = 0; i < slots && !stack.isEmpty(); i++) {
+		for (int i = from; i < to && !stack.isEmpty(); i++) {
 			if (c.getItem(i).isEmpty()) {
 				int move = Math.min(stack.getMaxStackSize(), stack.getCount());
 				c.setItem(i, stack.split(move));
@@ -524,14 +637,72 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		return stack;
 	}
 
-	/** Stores into the drill's own chest first, then the linked chest if allowed. Returns what did not fit. */
+	/**
+	 * Where mined items go: 1) the reserved slot of that ore, 2) the linked chest (if "Store items
+	 * in this chest" is ON), 3) the drill's own storage. Returns what did not fit.
+	 */
 	private ItemStack store(ServerLevel level, ItemStack stack) {
-		ItemStack rest = insert(inventory, STORAGE, stack.copy());
+		ItemStack rest = stack.copy();
+		for (int k = 0; k < ORE_SLOTS && !rest.isEmpty(); k++) {
+			if (oreSlot[k] >= 0 && dropsOf(oreSlot[k], rest.getItem())) {
+				ItemStack held = inventory.getItem(ORE_BASE + k);
+				if (held.isEmpty() || ItemStack.isSameItemSameComponents(held, rest)) {
+					rest = insert(inventory, ORE_BASE + k, ORE_BASE + k + 1, rest);
+				}
+			}
+		}
 		if (!rest.isEmpty() && useLinked && linkedChest != null
 				&& level.getBlockEntity(linkedChest) instanceof LinkedChestBlockEntity chest) {
-			rest = insert(chest.inventory, LinkedChestBlockEntity.SIZE, rest);
+			rest = insert(chest.inventory, 0, LinkedChestBlockEntity.SIZE, rest);
+		}
+		if (!rest.isEmpty()) {
+			rest = insert(inventory, 0, STORAGE, rest);
 		}
 		return rest;
+	}
+
+	private boolean takeItem(ServerLevel level, Item item) {
+		for (int i = 0; i < STORAGE; i++) {
+			ItemStack s = inventory.getItem(i);
+			if (s.is(item)) {
+				s.shrink(1);
+				if (s.isEmpty()) {
+					inventory.setItem(i, ItemStack.EMPTY);
+				}
+				return true;
+			}
+		}
+		if (useLinked && linkedChest != null && level.getBlockEntity(linkedChest) instanceof LinkedChestBlockEntity chest) {
+			for (int i = 0; i < LinkedChestBlockEntity.SIZE; i++) {
+				ItemStack s = chest.inventory.getItem(i);
+				if (s.is(item)) {
+					s.shrink(1);
+					if (s.isEmpty()) {
+						chest.inventory.setItem(i, ItemStack.EMPTY);
+					}
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/** Lights up the tunnel: a torch every few blocks, if the drill has torches. */
+	private void placeTorchBehind(ServerLevel level, BlockPos pos, Direction dir) {
+		if (!dir.getAxis().isHorizontal()) {
+			return;
+		}
+		BlockPos cell = pos.relative(dir.getOpposite()).below();
+		if (!level.hasChunkAt(cell)) {
+			return;
+		}
+		BlockState torch = Blocks.TORCH.defaultBlockState();
+		if (!level.getBlockState(cell).isAir() || !torch.canSurvive(level, cell)) {
+			return;
+		}
+		if (takeItem(level, Items.TORCH)) {
+			level.setBlock(cell, torch, 3);
+		}
 	}
 
 	private boolean hasFreeSpace(ServerLevel level) {

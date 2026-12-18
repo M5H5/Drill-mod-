@@ -1,6 +1,7 @@
 package net.mido.drillmod;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
@@ -10,25 +11,44 @@ import net.minecraft.world.inventory.ContainerData;
 import net.minecraft.world.inventory.SimpleContainerData;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
 
-/** Drill screen: fuel slot + 27 storage slots. Buttons: 0 = start/stop, 1..10 = ore toggles. */
+/**
+ * Drill screen: fuel slot + 27 storage slots (+ 5 reserved ore slots on the Smart Drill).
+ * Buttons: 0 = start/stop, 1..10 = ore toggles, 11..16 = directions, 30 = Xray bot on/off.
+ */
 public class DrillMenu extends AbstractContainerMenu {
+	public static final int DIRECTION_BASE = 11;
+	public static final int BOT_BUTTON = 30;
+	public static final Direction[] DIRECTIONS = {
+			Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST, Direction.UP, Direction.DOWN};
+
 	private final ContainerData data;
 	private final DrillBlockEntity be;
+	private final boolean smart;
 
 	/** Client side. */
 	public DrillMenu(int containerId, Inventory playerInventory, BlockPos pos) {
-		this(containerId, playerInventory, new SimpleContainer(DrillBlockEntity.SIZE), new SimpleContainerData(7), null);
+		this(containerId, playerInventory, new SimpleContainer(DrillBlockEntity.SIZE), new SimpleContainerData(11), null,
+				playerInventory.player.level().getBlockState(pos).getBlock() instanceof DrillBlock d && d.smart);
 	}
 
 	/** Server side. */
 	public DrillMenu(int containerId, Inventory playerInventory, Container container, ContainerData data, DrillBlockEntity be) {
+		this(containerId, playerInventory, container, data, be, be.isSmart());
+	}
+
+	private DrillMenu(int containerId, Inventory playerInventory, Container container, ContainerData data, DrillBlockEntity be, boolean smart) {
 		super(DrillMod.DRILL_MENU, containerId);
 		this.data = data;
 		this.be = be;
+		this.smart = smart;
 		addDataSlots(data);
 
-		// control row: fuel slot at the left
+		int storageY = smart ? 72 : 54;
+		int invY = smart ? 139 : 121;
+
+		// row 0: fuel slot at the left
 		addSlot(new Slot(container, DrillBlockEntity.FUEL_SLOT, 8, 18) {
 			@Override
 			public boolean mayPlace(ItemStack stack) {
@@ -38,25 +58,50 @@ public class DrillMenu extends AbstractContainerMenu {
 		// storage: 3 rows
 		for (int r = 0; r < 3; r++) {
 			for (int c = 0; c < 9; c++) {
-				addSlot(new Slot(container, c + r * 9, 8 + c * 18, 36 + r * 18));
+				addSlot(new Slot(container, c + r * 9, 8 + c * 18, storageY + r * 18));
+			}
+		}
+		// Smart Drill: 5 reserved ore slots. Only the drill fills them, so they stay free for their ore.
+		if (smart) {
+			for (int i = 0; i < DrillBlockEntity.ORE_SLOTS; i++) {
+				addSlot(new Slot(container, DrillBlockEntity.ORE_BASE + i, 8 + i * 18, 54) {
+					@Override
+					public boolean mayPlace(ItemStack stack) {
+						return false;
+					}
+				});
 			}
 		}
 		for (int r = 0; r < 3; r++) {
 			for (int c = 0; c < 9; c++) {
-				addSlot(new Slot(playerInventory, c + r * 9 + 9, 8 + c * 18, 103 + r * 18));
+				addSlot(new Slot(playerInventory, c + r * 9 + 9, 8 + c * 18, invY + r * 18));
 			}
 		}
 		for (int c = 0; c < 9; c++) {
-			addSlot(new Slot(playerInventory, c, 8 + c * 18, 161));
+			addSlot(new Slot(playerInventory, c, 8 + c * 18, invY + 58));
 		}
 	}
 
+	public boolean smartLayout() { return smart; }
 	public int mode() { return data.get(0); }
 	public int fuelPercent() { return data.get(1); }
 	public int status() { return data.get(2); }
 	public int oreMask() { return data.get(3); }
 	public boolean linked() { return data.get(4) == 1; }
-	public boolean isSmart() { return data.get(6) == 1; }
+	public Direction facing() { return Direction.from3DDataValue(data.get(7)); }
+	public boolean bot() { return data.get(10) == 1; }
+
+	/** Which reserved slot (0..4) holds this ore, or -1. */
+	public int slotOfOre(int ore) {
+		for (int k = 0; k < DrillBlockEntity.ORE_SLOTS; k++) {
+			int packed = k < 3 ? data.get(8) : data.get(9);
+			int shift = 4 * (k < 3 ? k : k - 3);
+			if (((packed >> shift) & 15) - 1 == ore) {
+				return k;
+			}
+		}
+		return -1;
+	}
 
 	@Override
 	public boolean clickMenuButton(Player player, int id) {
@@ -70,10 +115,20 @@ public class DrillMenu extends AbstractContainerMenu {
 			} else {
 				d.stopInPlace(); // stops right where it is, does NOT return
 			}
-		} else if (id >= 1 && id <= DrillMod.ORES.size() && d.isSmart()) {
-			d.oreMask ^= 1 << (id - 1);
+		} else if (id == BOT_BUTTON && d.isSmart()) {
+			d.botMode = !d.botMode;
 			d.target = null;
 			d.setChanged();
+		} else if (id >= DIRECTION_BASE && id < DIRECTION_BASE + DIRECTIONS.length) {
+			Level lvl = d.getLevel();
+			BlockPos p = d.getBlockPos();
+			if (lvl != null && lvl.getBlockState(p).getBlock() instanceof DrillBlock) {
+				lvl.setBlock(p, lvl.getBlockState(p).setValue(DrillBlock.FACING, DIRECTIONS[id - DIRECTION_BASE]), 3);
+				d.target = null;
+				d.setChanged();
+			}
+		} else if (id >= 1 && id <= DrillMod.ORES.size() && d.isSmart()) {
+			d.toggleOre(id - 1);
 		}
 		return true;
 	}
@@ -95,8 +150,9 @@ public class DrillMenu extends AbstractContainerMenu {
 		if (slot != null && slot.hasItem()) {
 			ItemStack stack = slot.getItem();
 			result = stack.copy();
-			if (index < 28) {
-				if (!moveItemStackTo(stack, 28, 64, true)) {
+			int invStart = smart ? 33 : 28;
+			if (index < invStart) {
+				if (!moveItemStackTo(stack, invStart, invStart + 36, true)) {
 					return ItemStack.EMPTY;
 				}
 			} else {
