@@ -18,8 +18,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
 
 /**
- * Right-click a Smart Drill, then a chest, to link them.
- * Shift + right-click a linked chest to unlink it.
+ * Right-click a Smart Drill, then a chest, to link them. You can link up to 4 chests to one drill
+ * (more chests = more storage). Shift + right-click a linked chest to unlink it.
  */
 public class SmartWandItem extends Item {
 	private static final Map<UUID, BlockPos> PENDING = new HashMap<>();
@@ -49,7 +49,7 @@ public class SmartWandItem extends Item {
 				say(player, "Only the Smart Drill can be linked to a chest.");
 			} else {
 				PENDING.put(player.getUUID(), pos.immutable());
-				say(player, "Smart Drill selected. Now right-click a chest.");
+				say(player, "Smart Drill selected. Now right-click a chest (up to " + DrillBlockEntity.MAX_CHESTS + ").");
 			}
 		} else if (isChest) {
 			BlockPos drillPos = PENDING.get(player.getUUID());
@@ -60,15 +60,13 @@ public class SmartWandItem extends Item {
 			} else if (!(serverLevel.getBlockEntity(drillPos) instanceof DrillBlockEntity drill)) {
 				PENDING.remove(player.getUUID());
 				say(player, "That drill is gone or has moved. Select it again.");
+			} else if (drill.linkedChests.size() >= DrillBlockEntity.MAX_CHESTS) {
+				say(player, "This drill already has " + DrillBlockEntity.MAX_CHESTS + " chests linked (the maximum).");
 			} else {
-				if (drill.linkedChest != null && serverLevel.getBlockEntity(drill.linkedChest) instanceof LinkedChestBlockEntity old) {
-					old.revert(serverLevel);
-				}
 				LinkedChestBlockEntity.convert(serverLevel, pos, drillPos);
-				drill.linkedChest = pos.immutable();
+				drill.linkedChests.add(pos.immutable());
 				drill.setChanged();
-				PENDING.remove(player.getUUID());
-				say(player, "Chest linked to the Smart Drill!");
+				say(player, "Chest linked (" + drill.linkedChests.size() + "/" + DrillBlockEntity.MAX_CHESTS + "). Click another chest to add more storage.");
 			}
 		} else {
 			if (player.isShiftKeyDown()) {
@@ -80,24 +78,24 @@ public class SmartWandItem extends Item {
 				BlockPos pendingDrill = PENDING.get(player.getUUID());
 				if (pendingDrill != null && serverLevel.getBlockEntity(pendingDrill) instanceof DrillBlockEntity drill
 						&& serverLevel.getBlockEntity(pos) instanceof LinkedChestBlockEntity chest) {
-					// Move this chest's link to the selected drill.
-					if (drill.linkedChest != null && !drill.linkedChest.equals(pos)
-							&& serverLevel.getBlockEntity(drill.linkedChest) instanceof LinkedChestBlockEntity old) {
-						old.revert(serverLevel);
-					}
 					DrillBlockEntity previous = chest.drill();
-					if (previous != null && previous != drill) {
-						previous.linkedChest = null;
-						previous.setChanged();
+					if (previous == drill) {
+						say(player, "This chest is already linked to that drill.");
+					} else if (drill.linkedChests.size() >= DrillBlockEntity.MAX_CHESTS) {
+						say(player, "This drill already has " + DrillBlockEntity.MAX_CHESTS + " chests linked (the maximum).");
+					} else {
+						if (previous != null) {
+							previous.linkedChests.remove(pos);
+							previous.setChanged();
+						}
+						chest.drillPos = pendingDrill.immutable();
+						chest.setChanged();
+						drill.linkedChests.add(pos.immutable());
+						drill.setChanged();
+						say(player, "Chest linked to the Smart Drill (" + drill.linkedChests.size() + "/" + DrillBlockEntity.MAX_CHESTS + ").");
 					}
-					chest.drillPos = pendingDrill.immutable();
-					chest.setChanged();
-					drill.linkedChest = pos.immutable();
-					drill.setChanged();
-					PENDING.remove(player.getUUID());
-					say(player, "Chest linked to the Smart Drill!");
 				} else {
-					say(player, "Linked chest. To link it to a drill: wand on the drill, then on this chest. Shift + right-click unlinks.");
+					say(player, "Linked chest. To move it to a drill: wand on the drill, then on this chest. Shift + right-click unlinks.");
 				}
 			}
 		}

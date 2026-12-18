@@ -1,0 +1,12 @@
+{
+ "parent": "minecraft:block/cube",
+ "textures": {
+  "particle": "drillmod:block/bridge_builder_side",
+  "north": "drillmod:block/bridge_builder_front",
+  "south": "drillmod:block/bridge_builder_side",
+  "east": "drillmod:block/bridge_builder_side",
+  "west": "drillmod:block/bridge_builder_side",
+  "up": "drillmod:block/bridge_builder_top",
+  "down": "drillmod:block/bridge_builder_top"
+ }
+}

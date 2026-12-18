@@ -1,6 +1,7 @@
 package net.mido.drillmod;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -8,10 +9,13 @@ import com.mojang.serialization.Codec;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.Vec3i;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
@@ -22,6 +26,7 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -39,12 +44,13 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	public static final int ORE_BASE = 28;   // 5 reserved ore slots: 28..32
 	public static final int ORE_SLOTS = 5;
 	public static final int SIZE = 33;
+	public static final int MAX_CHESTS = 4;
 
 	public static final int MODE_IDLE = 0, MODE_WORK = 1, MODE_RETURN = 2;
 	public static final int ST_OK = 0, ST_NO_FUEL = 1, ST_FULL = 2, ST_LAVA = 3, ST_BLOCKED = 4,
 			ST_NEEDS_BLOCKS = 5, ST_STOPPED = 6, ST_ARRIVED = 7, ST_WATER = 8;
 
-	private static final int SCAN_RADIUS = 16;
+	private static final int SCAN_RADIUS = 64;
 	private static final Set<Item> FILLER = Set.of(Items.COBBLESTONE, Items.COBBLED_DEEPSLATE, Items.STONE,
 			Items.DEEPSLATE, Items.DIRT, Items.NETHERRACK, Items.ANDESITE, Items.DIORITE, Items.GRANITE,
 			Items.TUFF, Items.BLACKSTONE);
@@ -53,26 +59,45 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	public SimpleContainer inventory = new SimpleContainer(SIZE);
 	public int burnTime;
 	public int burnTotal;
+	public int burnSpeed = 100;     // % speed of the fuel that is burning right now
 	public int mode = MODE_WORK;
 	public int status = ST_OK;
 	public int cooldown;
 	public int oreMask;
 	public int[] oreSlot = {-1, -1, -1, -1, -1};
-	public boolean botMode;
-	public int stepCount;
-	public int scanCooldown;
+	public boolean botMode;         // "Auto mine bot"
 	public BlockPos origin;
 	public Direction originFacing = Direction.NORTH;
-	public BlockPos linkedChest;
+	public List<BlockPos> linkedChests = new ArrayList<>();
 	public boolean useLinked = true;
 	public BlockPos target;
 
+	// ore scanning (spread over many ticks so it never lags)
+	public boolean scanning;
+	public int scanDy;
+	public BlockPos scanOrigin;
+	public BlockPos scanBest;
+	public long scanBestDist;
+	public int scanRest;
+
+	// staircase / spiral when digging up or down
+	public int stairPhase;           // 0 = next move is sideways, 1 = next move is up/down
+	public Direction spiralDir = Direction.NORTH;
+	public int spiralCount;
+
+	public int ticketTimer;
+	public int style;                // Bridge Builder: which bridge look (BridgeStyle index)
+	public int bridgeSteps;
 	public boolean moved;
 	public DrillBlockEntity movedTo;
 	public boolean dropHandled;
 
 	public DrillBlockEntity(BlockPos pos, BlockState state) {
 		super(DrillMod.DRILL_BE, pos, state);
+	}
+
+	public boolean isBridge() {
+		return getBlockState().getBlock() instanceof DrillBlock d && d.bridge;
 	}
 
 	public boolean isSmart() {
@@ -100,6 +125,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	public void stopInPlace() {
 		mode = MODE_IDLE;
 		status = ST_STOPPED;
+		scanning = false;
 		setChanged();
 	}
 
@@ -110,6 +136,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		mode = MODE_RETURN;
 		status = ST_OK;
 		target = null;
+		scanning = false;
 		cooldown = 0;
 		setChanged();
 	}
@@ -149,6 +176,8 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			}
 		}
 		target = null;
+		scanning = false;
+		scanRest = 0;
 		setChanged();
 	}
 
@@ -194,13 +223,14 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 					case 1 -> b.burnTotal > 0 ? b.burnTime * 100 / b.burnTotal : 0;
 					case 2 -> b.status;
 					case 3 -> b.oreMask;
-					case 4 -> b.linkedChest != null ? 1 : 0;
+					case 4 -> b.linkedChests.isEmpty() ? 0 : 1;
 					case 5 -> b.useLinked ? 1 : 0;
 					case 6 -> b.isSmart() ? 1 : 0;
 					case 7 -> b.getBlockState().getValue(DrillBlock.FACING).get3DDataValue();
 					case 8 -> b.packSlots(0, 3);
 					case 9 -> b.packSlots(3, 5);
 					case 10 -> b.botMode ? 1 : 0;
+					case 11 -> b.style;
 					default -> 0;
 				};
 			}
@@ -211,7 +241,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 
 			@Override
 			public int getCount() {
-				return 11;
+				return 12;
 			}
 		};
 	}
@@ -243,11 +273,12 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		data.store("items", ItemStack.OPTIONAL_CODEC.listOf(), list);
 		data.store("burn_time", Codec.INT, burnTime);
 		data.store("burn_total", Codec.INT, burnTotal);
+		data.store("burn_speed", Codec.INT, burnSpeed);
 		data.store("mode", Codec.INT, mode);
 		data.store("status", Codec.INT, status);
-		data.store("ore_mask", Codec.INT, oreMask);
 		data.store("use_linked", Codec.BOOL, useLinked);
 		data.store("bot_mode", Codec.BOOL, botMode);
+		data.store("style", Codec.INT, style);
 		List<Integer> slots = new ArrayList<>();
 		for (int k = 0; k < ORE_SLOTS; k++) {
 			slots.add(oreSlot[k]);
@@ -257,9 +288,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		if (origin != null) {
 			data.store("origin", BlockPos.CODEC, origin);
 		}
-		if (linkedChest != null) {
-			data.store("linked_chest", BlockPos.CODEC, linkedChest);
-		}
+		data.store("linked_chests", BlockPos.CODEC.listOf(), linkedChests);
 	}
 
 	@Override
@@ -271,43 +300,58 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		}
 		burnTime = data.read("burn_time", Codec.INT).orElse(0);
 		burnTotal = data.read("burn_total", Codec.INT).orElse(0);
+		burnSpeed = data.read("burn_speed", Codec.INT).orElse(100);
 		mode = data.read("mode", Codec.INT).orElse(MODE_WORK);
 		status = data.read("status", Codec.INT).orElse(ST_OK);
-		oreMask = data.read("ore_mask", Codec.INT).orElse(0);
 		useLinked = data.read("use_linked", Codec.BOOL).orElse(true);
 		botMode = data.read("bot_mode", Codec.BOOL).orElse(false);
+		style = data.read("style", Codec.INT).orElse(0);
 		List<Integer> slots = data.read("ore_slots", Codec.INT.listOf()).orElse(List.of());
-		for (int k = 0; k < ORE_SLOTS; k++) {
-			oreSlot[k] = k < slots.size() ? slots.get(k) : -1;
-		}
 		oreMask = 0;
 		for (int k = 0; k < ORE_SLOTS; k++) {
+			oreSlot[k] = k < slots.size() ? slots.get(k) : -1;
 			if (oreSlot[k] >= 0) {
 				oreMask |= 1 << oreSlot[k];
 			}
 		}
 		originFacing = Direction.from3DDataValue(data.read("origin_facing", Codec.INT).orElse(2));
 		origin = data.read("origin", BlockPos.CODEC).orElse(null);
-		linkedChest = data.read("linked_chest", BlockPos.CODEC).orElse(null);
+		linkedChests = new ArrayList<>(data.read("linked_chests", BlockPos.CODEC.listOf()).orElse(List.of()));
+		data.read("linked_chest", BlockPos.CODEC).ifPresent(p -> {
+			if (!linkedChests.contains(p)) {
+				linkedChests.add(p);
+			}
+		});
 	}
 
 	private void copyFrom(DrillBlockEntity o) {
 		inventory = o.inventory;
 		burnTime = o.burnTime;
 		burnTotal = o.burnTotal;
+		burnSpeed = o.burnSpeed;
 		mode = o.mode;
 		status = o.status;
 		cooldown = o.cooldown;
 		oreMask = o.oreMask;
 		oreSlot = o.oreSlot;
 		botMode = o.botMode;
-		stepCount = o.stepCount;
-		scanCooldown = o.scanCooldown;
 		origin = o.origin;
 		originFacing = o.originFacing;
-		linkedChest = o.linkedChest;
+		linkedChests = o.linkedChests;
 		useLinked = o.useLinked;
 		target = o.target;
+		scanning = o.scanning;
+		scanDy = o.scanDy;
+		scanOrigin = o.scanOrigin;
+		scanBest = o.scanBest;
+		scanBestDist = o.scanBestDist;
+		scanRest = o.scanRest;
+		stairPhase = o.stairPhase;
+		spiralDir = o.spiralDir;
+		spiralCount = o.spiralCount;
+		ticketTimer = o.ticketTimer;
+		style = o.style;
+		bridgeSteps = o.bridgeSteps;
 		dropHandled = false;
 	}
 
@@ -321,6 +365,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			ItemStack fuel = be.inventory.getItem(FUEL_SLOT);
 			int ticks = FuelUtil.burnTicks(fuel);
 			if (ticks > 0) {
+				be.burnSpeed = FuelUtil.speedPercent(fuel);
 				fuel.shrink(1);
 				if (fuel.isEmpty()) {
 					be.inventory.setItem(FUEL_SLOT, ItemStack.EMPTY);
@@ -337,21 +382,39 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		if (be.status == ST_NO_FUEL) {
 			be.status = ST_OK;
 		}
+		// Keep the area around the drill loaded while it works (same trick as an ender pearl),
+		// so you don't have to stand next to it.
+		if (--be.ticketTimer <= 0) {
+			be.ticketTimer = 10;
+			serverLevel.getChunkSource().addTicketWithRadius(TicketType.ENDER_PEARL, new ChunkPos(pos), 2);
+		}
+		if (be.scanning) {
+			be.scanTick(serverLevel);
+		}
 		if (--be.cooldown > 0) {
 			return;
 		}
-		be.cooldown = be.isSmart() ? 10 : 14;
+		// Coal = normal speed. Better fuel is a bit faster, worse fuel is slower.
+		int base = be.isSmart() ? 10 : 14;
+		be.cooldown = Math.max(3, base * 100 / Math.max(30, be.burnSpeed));
 		be.step(serverLevel, pos, state);
 	}
 
 	private void stopWith(int why) {
 		mode = MODE_IDLE;
 		status = why;
+		scanning = false;
 		setChanged();
 	}
 
 	private void step(ServerLevel level, BlockPos pos, BlockState state) {
 		Direction facing = state.getValue(DrillBlock.FACING);
+		boolean smart = isSmart();
+
+		if (isBridge()) {
+			bridgeStep(level, pos, state);
+			return;
+		}
 
 		if (mode == MODE_RETURN && origin != null && pos.equals(origin)) {
 			mode = MODE_IDLE;
@@ -365,28 +428,71 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			return;
 		}
 
+		// Auto mine bot: find the nearest selected ore, however far away.
+		if (smart && botMode && oreMask != 0 && mode == MODE_WORK) {
+			if (target != null && !(level.hasChunkAt(target) && matchesSelectedOre(level.getBlockState(target)))) {
+				target = null;
+			}
+			if (target == null) {
+				if (scanning) {
+					return; // wait for the scan
+				}
+				if (scanRest > 0) {
+					scanRest--; // nothing found nearby: keep digging forward for a while, then scan again
+				} else {
+					startScan(pos);
+					return;
+				}
+			}
+		}
+
 		Direction chosen = null;
+		Direction sealChoice = null;
 		int failure = ST_BLOCKED;
-		for (Direction d : candidateDirections(level, pos, facing)) {
+		for (Direction d : candidateDirections(pos, facing)) {
 			int result = check(level, pos, d);
-			if (result == ST_OK) {
+			if (result != ST_OK) {
+				failure = result;
+				continue;
+			}
+			if (!smart) {
+				// the plain drill is cautious: it stops at lava or water
+				List<BlockPos> fluids = fluidCells(level, pos, d, true);
+				if (fluids.isEmpty()) {
+					chosen = d;
+					break;
+				}
+				failure = anyLava(level, fluids) ? ST_LAVA : ST_WATER;
+				continue;
+			}
+			List<BlockPos> plugs = fluidCells(level, pos, d, false);
+			if (plugs.isEmpty()) {
 				chosen = d;
 				break;
 			}
-			if (result == ST_LAVA || failure != ST_LAVA) {
-				failure = result;
+			if (sealChoice == null && countFiller(level) >= plugs.size()) {
+				sealChoice = d;
+			} else if (sealChoice == null) {
+				failure = ST_NEEDS_BLOCKS;
+			}
+		}
+		if (chosen == null) {
+			chosen = sealChoice;
+			if (chosen != null) {
+				sealFluids(level, pos, chosen); // wall off lava/water with the drill's own blocks
 			}
 		}
 		if (chosen == null) {
 			stopWith(failure);
 			return;
 		}
-		if (isSmart() && chosen.getAxis().isHorizontal() && !ensureFloor(level, pos, chosen)) {
+		if (smart && chosen.getAxis().isHorizontal() && !ensureFloor(level, pos, chosen)) {
 			stopWith(ST_NEEDS_BLOCKS);
 			return;
 		}
-		if (++stepCount % 6 == 0) {
-			placeTorchBehind(level, pos, chosen);
+		placeTorchBehind(level, pos, chosen);
+		if (smart) {
+			stairPhase = chosen.getAxis() == Direction.Axis.Y ? 0 : 1;
 		}
 		mineSlice(level, pos, chosen);
 		moveInto(level, pos, state, chosen);
@@ -394,21 +500,46 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 
 	// ------------------------------------------------------------ choosing where to go
 
-	private List<Direction> candidateDirections(ServerLevel level, BlockPos pos, Direction facing) {
+	private List<Direction> candidateDirections(BlockPos pos, Direction facing) {
 		List<Direction> list = new ArrayList<>();
 		if (!isSmart()) {
 			list.add(facing);
 			return list;
 		}
+		Vec3i delta = null;
 		if (mode == MODE_RETURN && origin != null) {
-			addDirectionsToward(list, origin.subtract(pos));
+			delta = origin.subtract(pos);
+		} else if (botMode && oreMask != 0 && target != null) {
+			delta = target.subtract(pos);
+		}
+		if (delta == null) {
+			list.add(facing);
 			return list;
 		}
-		if (botMode && oreMask != 0) {
-			BlockPos t = findTarget(level, pos);
-			if (t != null) {
-				addDirectionsToward(list, t.subtract(pos));
+		addDirectionsToward(list, delta);
+		if (list.isEmpty()) {
+			list.add(facing);
+			return list;
+		}
+		Direction first = list.get(0);
+		if (first.getAxis() == Direction.Axis.Y) {
+			// Going up or down: dig a staircase (one step sideways, one step down), spiralling
+			// when the target is straight below, so you can always walk in and out.
+			Direction horizontal = stairHorizontal(delta, stairPhase == 0);
+			List<Direction> staged = new ArrayList<>();
+			if (stairPhase == 0) {
+				staged.add(horizontal);
+				staged.add(first);
+			} else {
+				staged.add(first);
+				staged.add(horizontal);
 			}
+			for (Direction d : list) {
+				if (!staged.contains(d)) {
+					staged.add(d);
+				}
+			}
+			return staged;
 		}
 		if (!list.contains(facing)) {
 			list.add(facing);
@@ -416,21 +547,43 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		return list;
 	}
 
-	/** Adds the axes with a non-zero distance, the longest one first. */
-	private static void addDirectionsToward(List<Direction> list, net.minecraft.core.Vec3i delta) {
+	private Direction stairHorizontal(Vec3i delta, boolean advance) {
+		int ax = Math.abs(delta.getX());
+		int az = Math.abs(delta.getZ());
+		if (ax == 0 && az == 0) {
+			if (!spiralDir.getAxis().isHorizontal()) {
+				spiralDir = Direction.NORTH;
+			}
+			Direction d = spiralDir;
+			if (advance) {
+				spiralCount++;
+				if (spiralCount % 2 == 0) {
+					spiralDir = spiralDir.getClockWise();
+				}
+			}
+			return d;
+		}
+		if (ax >= az) {
+			return delta.getX() > 0 ? Direction.EAST : Direction.WEST;
+		}
+		return delta.getZ() > 0 ? Direction.SOUTH : Direction.NORTH;
+	}
+
+	/** Adds the axes with a non-zero distance, the longest first (up/down counts double so it starts descending early). */
+	private static void addDirectionsToward(List<Direction> list, Vec3i delta) {
 		List<Direction> options = new ArrayList<>();
 		if (delta.getX() != 0) options.add(delta.getX() > 0 ? Direction.EAST : Direction.WEST);
 		if (delta.getY() != 0) options.add(delta.getY() > 0 ? Direction.UP : Direction.DOWN);
 		if (delta.getZ() != 0) options.add(delta.getZ() > 0 ? Direction.SOUTH : Direction.NORTH);
-		options.sort((a, b) -> Math.abs(component(delta, b)) - Math.abs(component(delta, a)));
+		options.sort((a, b) -> weight(delta, b) - weight(delta, a));
 		list.addAll(options);
 	}
 
-	private static int component(net.minecraft.core.Vec3i v, Direction d) {
+	private static int weight(Vec3i v, Direction d) {
 		return switch (d.getAxis()) {
-			case X -> v.getX();
-			case Y -> v.getY();
-			case Z -> v.getZ();
+			case X -> Math.abs(v.getX());
+			case Y -> Math.abs(v.getY()) * 2;
+			case Z -> Math.abs(v.getZ());
 		};
 	}
 
@@ -443,36 +596,59 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		return false;
 	}
 
-	/** "X-ray": looks through the rock for the nearest selected ore. */
-	private BlockPos findTarget(ServerLevel level, BlockPos pos) {
-		if (target != null && level.hasChunkAt(target) && matchesSelectedOre(level.getBlockState(target))
-				&& target.distSqr(pos) <= 28 * 28) {
-			return target;
+	// ------------------------------------------------------------ ore scanning (many ticks, no lag)
+
+	private void startScan(BlockPos pos) {
+		scanning = true;
+		scanDy = 0;
+		scanOrigin = pos;
+		scanBest = null;
+		scanBestDist = Long.MAX_VALUE;
+	}
+
+	/** Scans two layers (above and below) per tick, nearest layers first, and stops as soon as nothing closer can exist. */
+	private void scanTick(ServerLevel level) {
+		if (scanOrigin == null) {
+			scanning = false;
+			return;
 		}
-		target = null;
-		if (scanCooldown > 0) {
-			scanCooldown--;
-			return null;
-		}
-		scanCooldown = 4;
-		double best = Double.MAX_VALUE;
+		int oy = scanOrigin.getY();
 		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
-		for (int x = -SCAN_RADIUS; x <= SCAN_RADIUS; x++) {
-			for (int y = -SCAN_RADIUS; y <= SCAN_RADIUS; y++) {
-				for (int z = -SCAN_RADIUS; z <= SCAN_RADIUS; z++) {
-					m.set(pos.getX() + x, pos.getY() + y, pos.getZ() + z);
-					if (level.isOutsideBuildHeight(m) || !level.hasChunkAt(m)) {
+		for (int sign = 1; sign >= -1; sign -= 2) {
+			if (scanDy == 0 && sign == -1) {
+				break;
+			}
+			int y = oy + sign * scanDy;
+			if (level.isOutsideBuildHeight(y)) {
+				continue;
+			}
+			for (int dx = -SCAN_RADIUS; dx <= SCAN_RADIUS; dx++) {
+				for (int dz = -SCAN_RADIUS; dz <= SCAN_RADIUS; dz++) {
+					m.set(scanOrigin.getX() + dx, y, scanOrigin.getZ() + dz);
+					if (!level.hasChunkAt(m)) {
 						continue;
 					}
-					double dist = (double) x * x + (double) y * y + (double) z * z;
-					if (dist < best && matchesSelectedOre(level.getBlockState(m))) {
-						best = dist;
-						target = m.immutable();
+					long dist = (long) dx * dx + (long) scanDy * scanDy + (long) dz * dz;
+					if (dist < scanBestDist && matchesSelectedOre(level.getBlockState(m))) {
+						scanBestDist = dist;
+						scanBest = m.immutable();
 					}
 				}
 			}
 		}
-		return target;
+		boolean done = scanDy >= SCAN_RADIUS;
+		if (scanBest != null && scanBestDist <= (long) (scanDy + 1) * (scanDy + 1)) {
+			done = true;
+		}
+		scanDy++;
+		if (done) {
+			scanning = false;
+			target = scanBest;
+			if (scanBest == null) {
+				scanRest = 40;
+			}
+			setChanged();
+		}
 	}
 
 	// ------------------------------------------------------------ geometry & safety
@@ -499,20 +675,14 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		return cells;
 	}
 
-	/** Checks the 3x3 slice ahead and its surroundings. Never walks into lava. */
+	/** Can we dig into this slice at all? (unloaded chunk, world edge, unbreakable block, block with inventory, torch in the way) */
 	private int check(ServerLevel level, BlockPos pos, Direction dir) {
 		BlockPos front = pos.relative(dir);
-		List<BlockPos> hazards = new ArrayList<>(plane(front, dir, 2));
-		hazards.addAll(plane(front.relative(dir), dir, 1));
-		for (BlockPos c : hazards) {
+		List<BlockPos> region = new ArrayList<>(plane(front, dir, 2));
+		region.addAll(plane(front.relative(dir), dir, 1));
+		for (BlockPos c : region) {
 			if (level.isOutsideBuildHeight(c) || !level.hasChunkAt(c)) {
 				return ST_BLOCKED;
-			}
-			if (level.getFluidState(c).is(FluidTags.LAVA)) {
-				return ST_LAVA;
-			}
-			if (level.getFluidState(c).is(FluidTags.WATER)) {
-				return ST_WATER;
 			}
 		}
 		if (isTorch(level.getBlockState(front))) {
@@ -530,17 +700,65 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		return ST_OK;
 	}
 
+	/** Cells containing water or lava around the slice. Without includeSlice: only the walls/ceiling/floor and the cells ahead. */
+	private List<BlockPos> fluidCells(ServerLevel level, BlockPos pos, Direction dir, boolean includeSlice) {
+		BlockPos front = pos.relative(dir);
+		Set<BlockPos> slice = new HashSet<>(plane(front, dir, 1));
+		List<BlockPos> region = new ArrayList<>(plane(front, dir, 2));
+		region.addAll(plane(front.relative(dir), dir, 1));
+		List<BlockPos> out = new ArrayList<>();
+		for (BlockPos c : region) {
+			if (!includeSlice && slice.contains(c)) {
+				continue;
+			}
+			if (!level.getFluidState(c).isEmpty()) {
+				out.add(c);
+			}
+		}
+		return out;
+	}
+
+	private static boolean anyLava(ServerLevel level, List<BlockPos> cells) {
+		for (BlockPos c : cells) {
+			if (level.getFluidState(c).is(FluidTags.LAVA)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Replace lava/water around the next slice with solid blocks so nothing can flow into the tunnel. */
+	private void sealFluids(ServerLevel level, BlockPos pos, Direction dir) {
+		for (BlockPos c : fluidCells(level, pos, dir, false)) {
+			Block filler = takeFiller(level);
+			if (filler == null) {
+				return;
+			}
+			level.setBlock(c, filler.defaultBlockState(), 3);
+		}
+	}
+
 	// ------------------------------------------------------------ digging, bridging, moving
 
 	private void mineSlice(ServerLevel level, BlockPos pos, Direction dir) {
 		ItemStack tool = new ItemStack(Items.DIAMOND_PICKAXE);
 		for (BlockPos c : plane(pos.relative(dir), dir, 1)) {
 			BlockState s = level.getBlockState(c);
-			if (s.isAir() || s.getBlock() instanceof LiquidBlock || isTorch(s)) {
+			if (isTorch(s)) {
+				continue; // never break torches
+			}
+			if (s.getBlock() instanceof LiquidBlock) {
+				level.setBlock(c, Blocks.AIR.defaultBlockState(), 3);
+				continue;
+			}
+			if (s.isAir()) {
 				continue;
 			}
 			List<ItemStack> drops = Block.getDrops(s, level, c, level.getBlockEntity(c), null, tool);
 			level.destroyBlock(c, false);
+			if (!level.getFluidState(c).isEmpty()) {
+				level.setBlock(c, Blocks.AIR.defaultBlockState(), 3); // waterlogged blocks leave water behind
+			}
 			for (ItemStack drop : drops) {
 				ItemStack left = store(level, drop);
 				if (!left.isEmpty()) {
@@ -571,40 +789,21 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		return true;
 	}
 
-	private Block takeFiller(ServerLevel level) {
-		Block b = takeFiller(inventory, STORAGE);
-		if (b == null && useLinked && linkedChest != null
-				&& level.getBlockEntity(linkedChest) instanceof LinkedChestBlockEntity chest) {
-			b = takeFiller(chest.inventory, LinkedChestBlockEntity.SIZE);
-		}
-		return b;
-	}
-
-	private static Block takeFiller(Container c, int slots) {
-		for (int i = 0; i < slots; i++) {
-			ItemStack s = c.getItem(i);
-			if (!s.isEmpty() && FILLER.contains(s.getItem()) && s.getItem() instanceof BlockItem bi) {
-				Block block = bi.getBlock();
-				s.shrink(1);
-				if (s.isEmpty()) {
-					c.setItem(i, ItemStack.EMPTY);
-				}
-				return block;
-			}
-		}
-		return null;
-	}
-
 	private void moveInto(ServerLevel level, BlockPos pos, BlockState state, Direction dir) {
-		BlockPos front = pos.relative(dir);
+		moveTo(level, pos, state, pos.relative(dir), dir);
+	}
+
+	private void moveTo(ServerLevel level, BlockPos pos, BlockState state, BlockPos front, Direction dir) {
 		BlockState newState = state.setValue(DrillBlock.FACING, dir);
 		level.setBlock(front, newState, 3);
 		if (level.getBlockEntity(front) instanceof DrillBlockEntity next) {
 			next.copyFrom(this);
 			next.setChanged();
-			if (linkedChest != null && level.getBlockEntity(linkedChest) instanceof LinkedChestBlockEntity chest) {
-				chest.drillPos = front;
-				chest.setChanged();
+			for (BlockPos cp : linkedChests) {
+				if (level.getBlockEntity(cp) instanceof LinkedChestBlockEntity chest) {
+					chest.drillPos = front;
+					chest.setChanged();
+				}
 			}
 			// Old block entity: hand everything over, then remove the old block without drops.
 			this.movedTo = next;
@@ -614,7 +813,293 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		}
 	}
 
+	// ------------------------------------------------------------ bridge builder
+
+	private static boolean isOpen(BlockState s) {
+		return s.isAir() || s.canBeReplaced() || !s.getFluidState().isEmpty();
+	}
+
+	private static Block blockOf(Item item) {
+		return ((BlockItem) item).getBlock();
+	}
+
+	private int countItem(ServerLevel level, Item item) {
+		int n = 0;
+		for (int i = 0; i < STORAGE; i++) {
+			ItemStack s = inventory.getItem(i);
+			if (s.is(item)) {
+				n += s.getCount();
+			}
+		}
+		for (LinkedChestBlockEntity chest : chests(level)) {
+			for (int i = 0; i < LinkedChestBlockEntity.SIZE; i++) {
+				ItemStack s = chest.inventory.getItem(i);
+				if (s.is(item)) {
+					n += s.getCount();
+				}
+			}
+		}
+		return n;
+	}
+
+	private static boolean regionHasFluid(ServerLevel level, BlockPos next, Direction dir) {
+		List<BlockPos> region = new ArrayList<>(plane(next, dir, 2));
+		region.addAll(plane(next.relative(dir), dir, 1));
+		for (BlockPos c : region) {
+			if (!level.getFluidState(c).isEmpty()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** The 5x5 hull around the 3x3 tunnel, plus a cap in front of it. */
+	private static List<BlockPos> hullCells(BlockPos next, Direction dir) {
+		Set<BlockPos> inner = new HashSet<>(plane(next, dir, 1));
+		List<BlockPos> out = new ArrayList<>();
+		for (BlockPos c : plane(next, dir, 2)) {
+			if (!inner.contains(c)) {
+				out.add(c);
+			}
+		}
+		out.addAll(plane(next.relative(dir), dir, 1));
+		return out;
+	}
+
+	/**
+	 * One step of the Bridge Builder:
+	 *  - above water: builds a bridge on the surface (and steps down/up so the floor stays just above the water),
+	 *  - inside water or when it breaks into water/lava: builds its own sealed 5x5 tunnel,
+	 *  - on land: digs straight and lays a bridge floor behind it.
+	 */
+	private void bridgeStep(ServerLevel level, BlockPos pos, BlockState state) {
+		Direction dir = state.getValue(DrillBlock.FACING);
+		if (!dir.getAxis().isHorizontal()) {
+			stopWith(ST_BLOCKED);
+			return;
+		}
+		if (!hasFreeSpace(level)) {
+			stopWith(ST_FULL);
+			return;
+		}
+		BridgeStyle st = BridgeStyle.byIndex(style);
+		BlockPos front = pos.relative(dir);
+
+		// Is there open water below the column ahead? (look down from just above the builder)
+		int waterY = Integer.MIN_VALUE;
+		boolean water = false;
+		for (int y = pos.getY() + 2; y >= pos.getY() - 48; y--) {
+			BlockPos c = new BlockPos(front.getX(), y, front.getZ());
+			if (level.isOutsideBuildHeight(c) || !level.hasChunkAt(c)) {
+				break;
+			}
+			if (!level.getFluidState(c).isEmpty()) {
+				water = level.getFluidState(c).is(FluidTags.WATER);
+				waterY = y;
+				break;
+			}
+			BlockState s = level.getBlockState(c);
+			if (s.isAir() || s.canBeReplaced()) {
+				continue;
+			}
+			break;
+		}
+		boolean aboveWater = water && waterY < pos.getY();
+		int dy = 0;
+		if (aboveWater) {
+			// "Flying"? Go down a block at a time so the floor sits just above the water surface.
+			dy = Integer.compare(waterY + 2, pos.getY());
+		}
+		BlockPos next = front.offset(0, dy, 0);
+		BlockPos behind = next.relative(dir.getOpposite());
+
+		int result = check(level, behind, dir);
+		if (result != ST_OK) {
+			stopWith(result);
+			return;
+		}
+
+		boolean hull = !aboveWater && regionHasFluid(level, next, dir);
+		if (hull) {
+			// Underwater (or lava): build a sealed tunnel with a 1-block wall around the 3x3 passage.
+			List<BlockPos> need = new ArrayList<>();
+			for (BlockPos c : hullCells(next, dir)) {
+				if (isOpen(level.getBlockState(c))) {
+					need.add(c);
+				}
+			}
+			if (countItem(level, st.deck()) < need.size()) {
+				stopWith(ST_NEEDS_BLOCKS);
+				return;
+			}
+			Block wall = blockOf(st.deck());
+			for (BlockPos c : need) {
+				takeItem(level, st.deck());
+				level.setBlock(c, wall.defaultBlockState(), 3);
+			}
+			mineSlice(level, behind, dir);
+			placeTorchBehind(level, pos, dir);
+		} else {
+			mineSlice(level, behind, dir);
+			if (!buildDeck(level, next, dir, st)) {
+				stopWith(ST_NEEDS_BLOCKS);
+				return;
+			}
+			buildRails(level, next, dir, st);
+			bridgeSteps++;
+			if (bridgeSteps % 4 == 0) {
+				buildPillars(level, next, dir, st);
+			}
+			if (bridgeSteps % 8 == 0) {
+				buildLamps(level, next, dir, st);
+			}
+		}
+		moveTo(level, pos, state, next, dir);
+	}
+
+	/** The walkway: 3 blocks wide, just under the builder. Returns false when the floor block ran out. */
+	private boolean buildDeck(ServerLevel level, BlockPos next, Direction dir, BridgeStyle st) {
+		Direction side = dir.getClockWise();
+		RandomSource r = level.getRandom();
+		for (int a = -1; a <= 1; a++) {
+			BlockPos cell = next.below().relative(side, a);
+			if (!isOpen(level.getBlockState(cell))) {
+				continue;
+			}
+			Item item = st.deck();
+			if (st == BridgeStyle.MESSY && a != 0) {
+				float roll = r.nextFloat();
+				if (roll < 0.08f) {
+					continue; // a hole in the planks
+				}
+				if (roll < 0.35f) {
+					item = st.accent(); // patch of different boards
+				}
+			}
+			if (!takeItem(level, item)) {
+				item = st.deck();
+				if (!takeItem(level, item)) {
+					return false;
+				}
+			}
+			level.setBlock(cell, blockOf(item).defaultBlockState(), 3);
+		}
+		return true;
+	}
+
+	private void buildRails(ServerLevel level, BlockPos next, Direction dir, BridgeStyle st) {
+		Direction side = dir.getClockWise();
+		RandomSource r = level.getRandom();
+		for (int a = -1; a <= 1; a += 2) {
+			BlockPos cell = next.relative(side, a);
+			if (!isOpen(level.getBlockState(cell))) {
+				continue;
+			}
+			if (st == BridgeStyle.MESSY && r.nextFloat() > 0.65f) {
+				continue;
+			}
+			if (st == BridgeStyle.ORGANIC && r.nextFloat() > 0.4f) {
+				continue;
+			}
+			BlockState rail = blockOf(st.rail()).defaultBlockState();
+			if (!rail.canSurvive(level, cell) || !takeItem(level, st.rail())) {
+				continue;
+			}
+			level.setBlock(cell, Block.updateFromNeighbourShapes(rail, level, cell), 3);
+		}
+	}
+
+	/** Support pillars down to the sea floor / ground on both sides of the bridge. */
+	private void buildPillars(ServerLevel level, BlockPos next, Direction dir, BridgeStyle st) {
+		Direction side = dir.getClockWise();
+		RandomSource r = level.getRandom();
+		for (int a = -1; a <= 1; a += 2) {
+			BlockPos top = next.below(2).relative(side, a);
+			BlockPos ground = top;
+			boolean found = false;
+			for (int i = 0; i < 30; i++) {
+				if (level.isOutsideBuildHeight(ground) || !level.hasChunkAt(ground)) {
+					break;
+				}
+				if (!isOpen(level.getBlockState(ground))) {
+					found = true;
+					break;
+				}
+				ground = ground.below();
+			}
+			if (!found) {
+				continue; // too deep: no pillar here
+			}
+			for (BlockPos p = top; p.getY() > ground.getY(); p = p.below()) {
+				Item item = (st == BridgeStyle.ROYAL && r.nextFloat() < 0.25f) ? st.accent() : st.pillar();
+				if (!takeItem(level, item)) {
+					item = st.pillar();
+					if (!takeItem(level, item)) {
+						return;
+					}
+				}
+				level.setBlock(p, blockOf(item).defaultBlockState(), 3);
+			}
+		}
+	}
+
+	/** Lamp posts on both edges: two blocks of accent material with a torch on top. */
+	private void buildLamps(ServerLevel level, BlockPos next, Direction dir, BridgeStyle st) {
+		Direction side = dir.getClockWise();
+		for (int a = -1; a <= 1; a += 2) {
+			BlockPos base = next.relative(side, a);
+			if (countItem(level, st.accent()) < 2 || countItem(level, Items.TORCH) < 1) {
+				return;
+			}
+			BlockState post = blockOf(st.accent()).defaultBlockState();
+			BlockState torch = Blocks.TORCH.defaultBlockState();
+			if (!isOpen(level.getBlockState(base.above(2)))) {
+				continue;
+			}
+			takeItem(level, st.accent());
+			takeItem(level, st.accent());
+			takeItem(level, Items.TORCH);
+			level.setBlock(base, post, 3);
+			level.setBlock(base.above(), post, 3);
+			level.setBlock(base.above(2), torch, 3);
+		}
+	}
+
+	// ------------------------------------------------------------ torches (only where it is dark)
+
+	private void placeTorchBehind(ServerLevel level, BlockPos pos, Direction dir) {
+		if (!dir.getAxis().isHorizontal()) {
+			return;
+		}
+		BlockPos cell = pos.relative(dir.getOpposite()).below();
+		if (!level.hasChunkAt(cell)) {
+			return;
+		}
+		BlockState torch = Blocks.TORCH.defaultBlockState();
+		if (!level.getBlockState(cell).isAir() || !torch.canSurvive(level, cell)) {
+			return;
+		}
+		if (level.getMaxLocalRawBrightness(cell) >= 7) {
+			return; // already lit: don't waste a torch
+		}
+		if (takeItem(level, Items.TORCH)) {
+			level.setBlock(cell, torch, 3);
+		}
+	}
+
 	// ------------------------------------------------------------ storage
+
+	private List<LinkedChestBlockEntity> chests(ServerLevel level) {
+		List<LinkedChestBlockEntity> out = new ArrayList<>();
+		if (useLinked) {
+			for (BlockPos p : linkedChests) {
+				if (level.getBlockEntity(p) instanceof LinkedChestBlockEntity c) {
+					out.add(c);
+				}
+			}
+		}
+		return out;
+	}
 
 	private static ItemStack insert(Container c, int from, int to, ItemStack stack) {
 		for (int i = from; i < to && !stack.isEmpty(); i++) {
@@ -638,7 +1123,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	}
 
 	/**
-	 * Where mined items go: 1) the reserved slot of that ore, 2) the linked chest (if "Store items
+	 * Where mined items go: 1) the reserved slot of that ore, 2) the linked chests (if "Store items
 	 * in this chest" is ON), 3) the drill's own storage. Returns what did not fit.
 	 */
 	private ItemStack store(ServerLevel level, ItemStack stack) {
@@ -651,8 +1136,10 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 				}
 			}
 		}
-		if (!rest.isEmpty() && useLinked && linkedChest != null
-				&& level.getBlockEntity(linkedChest) instanceof LinkedChestBlockEntity chest) {
+		for (LinkedChestBlockEntity chest : chests(level)) {
+			if (rest.isEmpty()) {
+				break;
+			}
 			rest = insert(chest.inventory, 0, LinkedChestBlockEntity.SIZE, rest);
 		}
 		if (!rest.isEmpty()) {
@@ -672,7 +1159,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 				return true;
 			}
 		}
-		if (useLinked && linkedChest != null && level.getBlockEntity(linkedChest) instanceof LinkedChestBlockEntity chest) {
+		for (LinkedChestBlockEntity chest : chests(level)) {
 			for (int i = 0; i < LinkedChestBlockEntity.SIZE; i++) {
 				ItemStack s = chest.inventory.getItem(i);
 				if (s.is(item)) {
@@ -687,22 +1174,51 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		return false;
 	}
 
-	/** Lights up the tunnel: a torch every few blocks, if the drill has torches. */
-	private void placeTorchBehind(ServerLevel level, BlockPos pos, Direction dir) {
-		if (!dir.getAxis().isHorizontal()) {
-			return;
+	private Block takeFiller(ServerLevel level) {
+		Block b = takeFiller(inventory, STORAGE);
+		if (b == null) {
+			for (LinkedChestBlockEntity chest : chests(level)) {
+				b = takeFiller(chest.inventory, LinkedChestBlockEntity.SIZE);
+				if (b != null) {
+					break;
+				}
+			}
 		}
-		BlockPos cell = pos.relative(dir.getOpposite()).below();
-		if (!level.hasChunkAt(cell)) {
-			return;
+		return b;
+	}
+
+	private static Block takeFiller(Container c, int slots) {
+		for (int i = 0; i < slots; i++) {
+			ItemStack s = c.getItem(i);
+			if (!s.isEmpty() && FILLER.contains(s.getItem()) && s.getItem() instanceof BlockItem bi) {
+				Block block = bi.getBlock();
+				s.shrink(1);
+				if (s.isEmpty()) {
+					c.setItem(i, ItemStack.EMPTY);
+				}
+				return block;
+			}
 		}
-		BlockState torch = Blocks.TORCH.defaultBlockState();
-		if (!level.getBlockState(cell).isAir() || !torch.canSurvive(level, cell)) {
-			return;
+		return null;
+	}
+
+	private int countFiller(ServerLevel level) {
+		int n = countFiller(inventory, STORAGE);
+		for (LinkedChestBlockEntity chest : chests(level)) {
+			n += countFiller(chest.inventory, LinkedChestBlockEntity.SIZE);
 		}
-		if (takeItem(level, Items.TORCH)) {
-			level.setBlock(cell, torch, 3);
+		return n;
+	}
+
+	private static int countFiller(Container c, int slots) {
+		int n = 0;
+		for (int i = 0; i < slots; i++) {
+			ItemStack s = c.getItem(i);
+			if (!s.isEmpty() && FILLER.contains(s.getItem())) {
+				n += s.getCount();
+			}
 		}
+		return n;
 	}
 
 	private boolean hasFreeSpace(ServerLevel level) {
@@ -711,7 +1227,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 				return true;
 			}
 		}
-		if (useLinked && linkedChest != null && level.getBlockEntity(linkedChest) instanceof LinkedChestBlockEntity chest) {
+		for (LinkedChestBlockEntity chest : chests(level)) {
 			for (int i = 0; i < LinkedChestBlockEntity.SIZE; i++) {
 				if (chest.inventory.getItem(i).isEmpty()) {
 					return true;

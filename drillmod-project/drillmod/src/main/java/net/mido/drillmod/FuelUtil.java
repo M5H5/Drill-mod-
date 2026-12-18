@@ -20,4 +20,15 @@ public final class FuelUtil {
 		if (stack.is(Items.BAMBOO)) return 50;
 		return 0;
 	}
+
+	/** How fast the drill works on this fuel, in percent. Coal = 100 (normal). */
+	public static int speedPercent(ItemStack stack) {
+		if (stack.isEmpty()) return 100;
+		if (stack.is(Items.COAL_BLOCK)) return 125;
+		if (stack.is(Items.BLAZE_ROD)) return 115;
+		if (stack.is(Items.COAL) || stack.is(Items.CHARCOAL)) return 100;
+		if (stack.is(Items.DRIED_KELP_BLOCK)) return 85;
+		if (stack.is(ItemTags.LOGS) || stack.is(ItemTags.PLANKS) || stack.is(Items.BAMBOO_BLOCK)) return 70;
+		return 50; // sticks, bamboo
+	}
 }

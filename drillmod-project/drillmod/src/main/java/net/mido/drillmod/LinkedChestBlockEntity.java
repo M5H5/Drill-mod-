@@ -72,7 +72,7 @@ public class LinkedChestBlockEntity extends BlockEntity implements ExtendedMenuP
 		BlockPos pos = worldPosition;
 		DrillBlockEntity d = drill();
 		if (d != null) {
-			d.linkedChest = null;
+			d.linkedChests.remove(pos);
 			d.setChanged();
 		}
 		drillPos = null;

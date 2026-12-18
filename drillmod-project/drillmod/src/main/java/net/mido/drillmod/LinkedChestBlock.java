@@ -63,7 +63,7 @@ public class LinkedChestBlock extends BaseEntityBlock {
 			be.inventory.clearContent();
 			DrillBlockEntity drill = be.drill();
 			if (drill != null) {
-				drill.linkedChest = null;
+				drill.linkedChests.remove(pos);
 				drill.setChanged();
 			}
 			be.drillPos = null;
@@ -86,7 +86,7 @@ public class LinkedChestBlock extends BaseEntityBlock {
 			Containers.dropContents(level, pos, be.inventory);
 			DrillBlockEntity drill = be.drill();
 			if (drill != null) {
-				drill.linkedChest = null;
+				drill.linkedChests.remove(pos);
 				drill.setChanged();
 			}
 		}

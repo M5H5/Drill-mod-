@@ -32,10 +32,16 @@ import net.minecraft.world.phys.BlockHitResult;
 public class DrillBlock extends BaseEntityBlock {
 	public static final EnumProperty<Direction> FACING = BlockStateProperties.FACING;
 	public final boolean smart;
+	public final boolean bridge;
 
 	public DrillBlock(Properties properties, boolean smart) {
+		this(properties, smart, false);
+	}
+
+	public DrillBlock(Properties properties, boolean smart, boolean bridge) {
 		super(properties);
 		this.smart = smart;
+		this.bridge = bridge;
 		registerDefaultState(stateDefinition.any().setValue(FACING, Direction.NORTH));
 	}
 
@@ -47,7 +53,7 @@ public class DrillBlock extends BaseEntityBlock {
 	@Override
 	public BlockState getStateForPlacement(BlockPlaceContext context) {
 		// The drill digs in the direction the player is looking.
-		return defaultBlockState().setValue(FACING, context.getNearestLookingDirection());
+		return defaultBlockState().setValue(FACING, bridge ? context.getHorizontalDirection() : context.getNearestLookingDirection());
 	}
 
 	@Override
@@ -123,10 +129,13 @@ public class DrillBlock extends BaseEntityBlock {
 				be.inventory.setItem(i, ItemStack.EMPTY);
 			}
 			// Cut the link: the chest turns back into a normal chest (keeping its items).
-			if (be.linkedChest != null && level instanceof ServerLevel serverLevel
-					&& level.getBlockEntity(be.linkedChest) instanceof LinkedChestBlockEntity chest) {
-				be.linkedChest = null;
-				chest.revert(serverLevel);
+			if (level instanceof ServerLevel serverLevel) {
+				for (BlockPos cp : new ArrayList<>(be.linkedChests)) {
+					if (level.getBlockEntity(cp) instanceof LinkedChestBlockEntity chest) {
+						chest.revert(serverLevel);
+					}
+				}
+				be.linkedChests.clear();
 			}
 		}
 		return super.playerWillDestroy(level, pos, state, player);
@@ -140,10 +149,12 @@ public class DrillBlock extends BaseEntityBlock {
 			if (smart && !be.dropHandled) {
 				Block.popResource(level, pos, new ItemStack(DrillMod.SMART_DRILL_ITEM));
 			}
-			if (be.linkedChest != null && level.getBlockEntity(be.linkedChest) instanceof LinkedChestBlockEntity chest) {
-				be.linkedChest = null;
-				chest.revert(level);
+			for (BlockPos cp : new ArrayList<>(be.linkedChests)) {
+				if (level.getBlockEntity(cp) instanceof LinkedChestBlockEntity chest) {
+					chest.revert(level);
+				}
 			}
+			be.linkedChests.clear();
 		}
 		super.affectNeighborsAfterRemoval(state, level, pos, moved);
 	}

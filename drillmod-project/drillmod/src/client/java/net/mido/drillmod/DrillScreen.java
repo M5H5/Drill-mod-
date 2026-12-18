@@ -11,6 +11,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.Item;
 
 public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 	private static final Identifier TEXTURE = Identifier.withDefaultNamespace("textures/gui/container/generic_54.png");
@@ -22,6 +23,7 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 	private Button botButton;
 	private final List<Button> oreButtons = new ArrayList<>();
 	private final List<Button> directionButtons = new ArrayList<>();
+	private final List<Button> styleButtons = new ArrayList<>();
 
 	public DrillScreen(DrillMenu menu, Inventory inventory, Component title) {
 		super(menu, inventory, title, 176, 114 + (menu.smartLayout() ? 6 : 5) * 18);
@@ -33,6 +35,7 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 		super.init();
 		oreButtons.clear();
 		directionButtons.clear();
+		styleButtons.clear();
 
 		// Row 0: fuel slot (left) + start/stop.  Row 1: fuel level + status.
 		startButton = addRenderableWidget(Button.builder(Component.literal("Start drill"), b -> press(0))
@@ -48,15 +51,22 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 					.pos(this.leftPos - 66, this.topPos + i * 17).size(62, 16).build()));
 		}
 
+		if (menu.bridgeLayout()) {
+			// Right side: pick the bridge look.
+			for (int i = 0; i < BridgeStyle.values().length; i++) {
+				final int id = DrillMenu.STYLE_BASE + i;
+				styleButtons.add(addRenderableWidget(Button.builder(Component.literal(BridgeStyle.byIndex(i).label()), b -> press(id))
+						.pos(this.leftPos + this.imageWidth + 4, this.topPos + 14 + i * 17).size(118, 16).build()));
+			}
+		}
 		if (menu.smartLayout()) {
-			// Row 2: 5 reserved ore slots (left) + the Xray bot switch.
-			botButton = addRenderableWidget(Button.builder(Component.literal("Xray bot: OFF"), b -> press(DrillMenu.BOT_BUTTON))
-					.pos(this.leftPos + 97, this.topPos + 53).size(73, 18).build());
-			// Ore list on the right side.
+			// Right side: the Auto mine bot switch, then the ore list (max 5 ores, each gets a reserved slot).
+			botButton = addRenderableWidget(Button.builder(Component.literal("Auto mine bot: OFF"), b -> press(DrillMenu.BOT_BUTTON))
+					.pos(this.leftPos + this.imageWidth + 4, this.topPos).size(118, 16).build());
 			for (int i = 0; i < DrillMod.ORES.size(); i++) {
 				final int id = i + 1;
 				oreButtons.add(addRenderableWidget(Button.builder(Component.literal(DrillMod.ORES.get(i).name()), b -> press(id))
-						.pos(this.leftPos + this.imageWidth + 4, this.topPos + i * 17).size(110, 16).build()));
+						.pos(this.leftPos + this.imageWidth + 4, this.topPos + 20 + i * 17).size(118, 16).build()));
 			}
 		}
 	}
@@ -78,7 +88,7 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 			case DrillBlockEntity.ST_NEEDS_BLOCKS -> "Needs blocks";
 			case DrillBlockEntity.ST_STOPPED -> "Stopped";
 			case DrillBlockEntity.ST_ARRIVED -> "Back at start";
-			default -> menu.mode() == DrillBlockEntity.MODE_IDLE ? "Stopped" : (menu.bot() ? "Hunting" : "Working");
+			default -> menu.mode() == DrillBlockEntity.MODE_IDLE ? "Stopped" : (menu.bot() ? "Auto mining" : (menu.bridgeLayout() ? "Building" : "Working"));
 		};
 	}
 
@@ -88,11 +98,16 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 
 		Direction facing = menu.facing();
 		for (int i = 0; i < directionButtons.size(); i++) {
+			directionButtons.get(i).visible = !(menu.bridgeLayout() && i >= 4);
 			boolean current = DrillMenu.DIRECTIONS[i] == facing;
 			directionButtons.get(i).setMessage(Component.literal(current ? "> " + DIRECTION_NAMES[i] + " <" : DIRECTION_NAMES[i]));
 		}
+		for (int i = 0; i < styleButtons.size(); i++) {
+			String label = BridgeStyle.byIndex(i).label();
+			styleButtons.get(i).setMessage(Component.literal(menu.style() == i ? "> " + label + " <" : label));
+		}
 		if (botButton != null) {
-			botButton.setMessage(Component.literal("Xray bot: " + (menu.bot() ? "ON" : "OFF")));
+			botButton.setMessage(Component.literal("Auto mine bot: " + (menu.bot() ? "ON" : "OFF")));
 		}
 		for (int i = 0; i < oreButtons.size(); i++) {
 			int slot = menu.slotOfOre(i);
@@ -107,6 +122,27 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 		extractBackground(graphics, mouseX, mouseY, partialTick);
 		super.extractRenderState(graphics, mouseX, mouseY, partialTick);
 		extractTooltip(graphics, mouseX, mouseY);
+		if (menu.bridgeLayout()) {
+			drawBridgeInfo(graphics);
+		}
+	}
+
+	/** Explains which blocks the chosen bridge needs, and what each one is. */
+	private void drawBridgeInfo(GuiGraphicsExtractor graphics) {
+		int x = this.leftPos + this.imageWidth + 4;
+		graphics.text(this.font, Component.literal("Choose a bridge:"), x, this.topPos + 2, 0xFFFFFFFF, true);
+		int y = this.topPos + 14 + BridgeStyle.values().length * 17 + 6;
+		graphics.text(this.font, Component.literal("Put these blocks in the drill:"), x, y, 0xFFFFFFFF, true);
+		y += 12;
+		BridgeStyle style = BridgeStyle.byIndex(menu.style());
+		Item[] items = style.needed();
+		String[] info = style.info();
+		for (int i = 0; i < items.length; i++) {
+			graphics.text(this.font, items[i].getDefaultInstance().getHoverName(), x, y, 0xFFFFFF55, true);
+			y += 9;
+			graphics.text(this.font, Component.literal(info[i]), x + 4, y, 0xFFAAAAAA, true);
+			y += 11;
+		}
 	}
 
 	@Override

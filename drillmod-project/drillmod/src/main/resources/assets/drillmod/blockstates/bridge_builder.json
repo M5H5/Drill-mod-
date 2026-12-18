@@ -1,0 +1,27 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "drillmod:block/bridge_builder"
+  },
+  "facing=east": {
+   "model": "drillmod:block/bridge_builder",
+   "y": 90
+  },
+  "facing=south": {
+   "model": "drillmod:block/bridge_builder",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "drillmod:block/bridge_builder",
+   "y": 270
+  },
+  "facing=up": {
+   "model": "drillmod:block/bridge_builder",
+   "x": 270
+  },
+  "facing=down": {
+   "model": "drillmod:block/bridge_builder",
+   "x": 90
+  }
+ }
+}

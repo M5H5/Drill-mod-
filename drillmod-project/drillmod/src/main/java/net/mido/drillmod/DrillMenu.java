@@ -15,34 +15,38 @@ import net.minecraft.world.level.Level;
 
 /**
  * Drill screen: fuel slot + 27 storage slots (+ 5 reserved ore slots on the Smart Drill).
- * Buttons: 0 = start/stop, 1..10 = ore toggles, 11..16 = directions, 30 = Xray bot on/off.
+ * Buttons: 0 = start/stop, 1..10 = ore toggles, 11..16 = directions, 30 = Auto mine bot on/off.
  */
 public class DrillMenu extends AbstractContainerMenu {
 	public static final int DIRECTION_BASE = 11;
 	public static final int BOT_BUTTON = 30;
+	public static final int STYLE_BASE = 40;   // 40..43 = bridge styles
 	public static final Direction[] DIRECTIONS = {
 			Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST, Direction.UP, Direction.DOWN};
 
 	private final ContainerData data;
 	private final DrillBlockEntity be;
 	private final boolean smart;
+	private final boolean bridge;
 
 	/** Client side. */
 	public DrillMenu(int containerId, Inventory playerInventory, BlockPos pos) {
-		this(containerId, playerInventory, new SimpleContainer(DrillBlockEntity.SIZE), new SimpleContainerData(11), null,
-				playerInventory.player.level().getBlockState(pos).getBlock() instanceof DrillBlock d && d.smart);
+		this(containerId, playerInventory, new SimpleContainer(DrillBlockEntity.SIZE), new SimpleContainerData(12), null,
+				playerInventory.player.level().getBlockState(pos).getBlock() instanceof DrillBlock d && d.smart,
+				playerInventory.player.level().getBlockState(pos).getBlock() instanceof DrillBlock e && e.bridge);
 	}
 
 	/** Server side. */
 	public DrillMenu(int containerId, Inventory playerInventory, Container container, ContainerData data, DrillBlockEntity be) {
-		this(containerId, playerInventory, container, data, be, be.isSmart());
+		this(containerId, playerInventory, container, data, be, be.isSmart(), be.isBridge());
 	}
 
-	private DrillMenu(int containerId, Inventory playerInventory, Container container, ContainerData data, DrillBlockEntity be, boolean smart) {
+	private DrillMenu(int containerId, Inventory playerInventory, Container container, ContainerData data, DrillBlockEntity be, boolean smart, boolean bridge) {
 		super(DrillMod.DRILL_MENU, containerId);
 		this.data = data;
 		this.be = be;
 		this.smart = smart;
+		this.bridge = bridge;
 		addDataSlots(data);
 
 		int storageY = smart ? 72 : 54;
@@ -83,6 +87,8 @@ public class DrillMenu extends AbstractContainerMenu {
 	}
 
 	public boolean smartLayout() { return smart; }
+	public boolean bridgeLayout() { return bridge; }
+	public int style() { return data.get(11); }
 	public int mode() { return data.get(0); }
 	public int fuelPercent() { return data.get(1); }
 	public int status() { return data.get(2); }
@@ -119,7 +125,13 @@ public class DrillMenu extends AbstractContainerMenu {
 			d.botMode = !d.botMode;
 			d.target = null;
 			d.setChanged();
-		} else if (id >= DIRECTION_BASE && id < DIRECTION_BASE + DIRECTIONS.length) {
+		} else if (id >= STYLE_BASE && id < STYLE_BASE + BridgeStyle.values().length) {
+			if (d.isBridge()) {
+				d.style = id - STYLE_BASE;
+				d.setChanged();
+			}
+		} else if (id >= DIRECTION_BASE && id < DIRECTION_BASE + DIRECTIONS.length
+				&& !(d.isBridge() && DIRECTIONS[id - DIRECTION_BASE].getAxis() == Direction.Axis.Y)) {
 			Level lvl = d.getLevel();
 			BlockPos p = d.getBlockPos();
 			if (lvl != null && lvl.getBlockState(p).getBlock() instanceof DrillBlock) {

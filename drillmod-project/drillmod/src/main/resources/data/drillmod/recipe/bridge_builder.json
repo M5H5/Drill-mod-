@@ -1,0 +1,17 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "category": "misc",
+ "pattern": [
+  "RRR",
+  "RDR",
+  "RRR"
+ ],
+ "key": {
+  "R": "minecraft:redstone_block",
+  "D": "drillmod:drill"
+ },
+ "result": {
+  "id": "drillmod:bridge_builder",
+  "count": 1
+ }
+}
