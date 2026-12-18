@@ -386,7 +386,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		// so you don't have to stand next to it.
 		if (--be.ticketTimer <= 0) {
 			be.ticketTimer = 10;
-			serverLevel.getChunkSource().addTicketWithRadius(TicketType.ENDER_PEARL, new ChunkPos(pos), 2);
+			serverLevel.getChunkSource().addTicketWithRadius(TicketType.ENDER_PEARL, new ChunkPos(pos.getX() >> 4, pos.getZ() >> 4), 2);
 		}
 		if (be.scanning) {
 			be.scanTick(serverLevel);
