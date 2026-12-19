@@ -53,7 +53,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 
 	public static final int MODE_IDLE = 0, MODE_WORK = 1, MODE_RETURN = 2;
 	public static final int ST_OK = 0, ST_NO_FUEL = 1, ST_FULL = 2, ST_LAVA = 3, ST_BLOCKED = 4,
-			ST_NEEDS_BLOCKS = 5, ST_STOPPED = 6, ST_ARRIVED = 7, ST_WATER = 8, ST_LOOP = 9;
+			ST_NEEDS_BLOCKS = 5, ST_STOPPED = 6, ST_ARRIVED = 7, ST_WATER = 8, ST_LOOP = 9, ST_LOADING = 10;
 
 	private static final int SCAN_RADIUS = 64;
 	private static final Set<Item> FILLER = Set.of(Items.COBBLESTONE, Items.COBBLED_DEEPSLATE, Items.STONE,
@@ -78,6 +78,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	public int recentCount;
 	public boolean noFuelNotified;
 	public int bridgeClimb;
+	public int loadWait;             // steps spent waiting for chunks ahead to load
 	private ServerLevel workLevel;
 	public BlockPos origin;
 	public Direction originFacing = Direction.NORTH;
@@ -393,6 +394,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		recentCount = o.recentCount;
 		noFuelNotified = o.noFuelNotified;
 		bridgeClimb = o.bridgeClimb;
+		loadWait = o.loadWait;
 		dropHandled = false;
 	}
 
@@ -563,9 +565,13 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		Direction chosen = null;
 		Direction sealChoice = null;
 		Direction throughChoice = null;
+		boolean loading = false;
 		int failure = ST_BLOCKED;
 		for (Direction d : candidateDirections(pos, facing)) {
 			int result = check(level, pos, d);
+			if (result == ST_LOADING) {
+				loading = true;
+			}
 			if (result != ST_OK) {
 				failure = result;
 				continue;
@@ -602,6 +608,16 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		}
 		if (chosen == null && throughChoice != null) {
 			chosen = throughChoice;
+		}
+		if (chosen == null && loading && loadWait < 400) {
+			loadWait++; // the chunk ahead is still loading: wait, do not give up
+			return;
+		}
+		if (chosen != null) {
+			loadWait = 0;
+		}
+		if (failure == ST_LOADING) {
+			failure = ST_BLOCKED;
 		}
 		if (chosen == null) {
 			if (smart && botMode && mode == MODE_WORK && target != null && failure == ST_BLOCKED) {
@@ -831,8 +847,11 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		List<BlockPos> region = new ArrayList<>(plane(front, dir, 2));
 		region.addAll(plane(front.relative(dir), dir, 1));
 		for (BlockPos c : region) {
-			if (level.isOutsideBuildHeight(c) || !level.hasChunkAt(c)) {
+			if (level.isOutsideBuildHeight(c)) {
 				return ST_BLOCKED;
+			}
+			if (!level.hasChunkAt(c)) {
+				return ST_LOADING;
 			}
 		}
 		if (nearWorldEdge(level, front)) {
@@ -1075,8 +1094,11 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		List<BlockPos> region = new ArrayList<>(plane(next, dir, 2, hw + 1));
 		region.addAll(plane(next.relative(dir), dir, 1, hw));
 		for (BlockPos c : region) {
-			if (level.isOutsideBuildHeight(c) || !level.hasChunkAt(c)) {
+			if (level.isOutsideBuildHeight(c)) {
 				return ST_BLOCKED;
+			}
+			if (!level.hasChunkAt(c)) {
+				return ST_LOADING;
 			}
 		}
 		if (isTorch(level.getBlockState(next))) {
@@ -1116,9 +1138,14 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		// Is there open water below the column ahead? (look down from just above the builder)
 		int waterY = Integer.MIN_VALUE;
 		boolean water = false;
+		boolean unloaded = false;
 		for (int y = pos.getY() + 2; y >= pos.getY() - 48; y--) {
 			BlockPos c = new BlockPos(front.getX(), y, front.getZ());
-			if (level.isOutsideBuildHeight(c) || !level.hasChunkAt(c)) {
+			if (level.isOutsideBuildHeight(c)) {
+				break;
+			}
+			if (!level.hasChunkAt(c)) {
+				unloaded = true;
 				break;
 			}
 			if (!level.getFluidState(c).isEmpty()) {
@@ -1131,6 +1158,10 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 				continue;
 			}
 			break;
+		}
+		if (unloaded && loadWait < 400) {
+			loadWait++; // the chunk ahead is still loading: wait
+			return;
 		}
 		boolean aboveWater = water && waterY < pos.getY();
 		int dy = 0;
@@ -1154,23 +1185,16 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		BlockPos behind = next.relative(dir.getOpposite());
 
 		int result = checkBridge(level, next, dir, hw);
+		if (result == ST_LOADING && loadWait < 400) {
+			loadWait++;
+			return;
+		}
 		if (result != ST_OK) {
-			stopWith(result);
+			stopWith(result == ST_LOADING ? ST_BLOCKED : result);
 			return;
 		}
-		// Only worry about inventory space when there is something to dig up (open water/air gives no items).
-		boolean digging = false;
-		for (BlockPos c : plane(next, dir, 1, hw)) {
-			BlockState cs = level.getBlockState(c);
-			if (!cs.isAir() && !isTorch(cs) && !(cs.getBlock() instanceof LiquidBlock) && cs.getFluidState().isEmpty()) {
-				digging = true;
-				break;
-			}
-		}
-		if (digging && !hasFreeSpace(level)) {
-			stopWith(ST_FULL);
-			return;
-		}
+		loadWait = 0;
+		// (No "inventory full" stop here: whatever it digs up is junk and gets deleted/dropped, so it never blocks the bridge.)
 
 		boolean hull = !aboveWater && (sliceHasFluid(level, next, dir, hw) || regionHasLava(level, next, dir, hw));
 		if (hull) {
