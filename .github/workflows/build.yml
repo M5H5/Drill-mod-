@@ -17,8 +17,14 @@ jobs:
           distribution: 'microsoft'
       - name: make gradle wrapper executable
         run: chmod +x ./gradlew
-      - name: build
-        run: ./gradlew build
+      - name: build (tries up to 4 times, because download servers sometimes say "too many requests")
+        run: |
+          for attempt in 1 2 3 4; do
+            ./gradlew build && exit 0
+            echo "Build attempt $attempt failed, waiting before trying again..."
+            sleep 45
+          done
+          exit 1
       - name: capture build artifacts
         uses: actions/upload-artifact@v7
         with:
