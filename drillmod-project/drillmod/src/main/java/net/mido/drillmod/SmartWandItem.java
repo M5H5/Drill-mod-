@@ -122,19 +122,17 @@ public class SmartWandItem extends Item {
 			return;
 		}
 		if (gen.builderPos != null && level.getBlockEntity(gen.builderPos) instanceof DrillBlockEntity old && old != builder) {
-			old.generatorPos = null;
+			old.generators.remove(genPos);   // this robot now works for a different builder
 			old.setChanged();
-		}
-		if (builder.generatorPos != null && level.getBlockEntity(builder.generatorPos) instanceof GeneratorBlockEntity oldGen && oldGen != gen) {
-			oldGen.builderPos = null;
-			oldGen.setChanged();
 		}
 		gen.builderPos = builderPos.immutable();
 		gen.setChanged();
-		builder.generatorPos = genPos.immutable();
+		if (!builder.generators.contains(genPos)) {
+			builder.generators.add(genPos.immutable());
+		}
 		builder.setChanged();
 		PENDING.remove(player.getUUID());
-		say(player, "Generator linked to the Bridge Builder! Switch it on in its screen.");
+		say(player, "Generator linked (" + builder.generators.size() + " robot(s) on this builder). Switch it on in its screen.");
 	}
 
 	private static void say(Player player, String text) {

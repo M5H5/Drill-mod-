@@ -75,7 +75,8 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	public boolean blockLimit = true; // keep only ~10 stacks of building blocks per chest
 	public boolean dropJunk;         // false = junk vanishes, true = junk drops on the ground
 	public boolean saveMode;         // Bridge Builder: use fewer blocks
-	public BlockPos generatorPos;    // linked Generator robot
+	public List<BlockPos> generators = new ArrayList<>();   // linked Generator robots (as many as you like)
+	public int lastTorchStep = -100;
 	public long[] recent = new long[24];
 	public int recentCount;
 	public boolean noFuelNotified;
@@ -308,9 +309,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		data.store("block_limit", Codec.BOOL, blockLimit);
 		data.store("drop_junk", Codec.BOOL, dropJunk);
 		data.store("save_mode", Codec.BOOL, saveMode);
-		if (generatorPos != null) {
-			data.store("generator", BlockPos.CODEC, generatorPos);
-		}
+		data.store("generators", BlockPos.CODEC.listOf(), generators);
 		if (owner != null) {
 			data.store("owner", Codec.STRING, owner.toString());
 		}
@@ -345,7 +344,12 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		blockLimit = data.read("block_limit", Codec.BOOL).orElse(true);
 		dropJunk = data.read("drop_junk", Codec.BOOL).orElse(false);
 		saveMode = data.read("save_mode", Codec.BOOL).orElse(false);
-		generatorPos = data.read("generator", BlockPos.CODEC).orElse(null);
+		generators = new ArrayList<>(data.read("generators", BlockPos.CODEC.listOf()).orElse(List.of()));
+		data.read("generator", BlockPos.CODEC).ifPresent(p -> {
+			if (!generators.contains(p)) {
+				generators.add(p);
+			}
+		});
 		owner = data.read("owner", Codec.STRING).map(UUID::fromString).orElse(null);
 		List<Integer> slots = data.read("ore_slots", Codec.INT.listOf()).orElse(List.of());
 		oreMask = 0;
@@ -398,7 +402,8 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		blockLimit = o.blockLimit;
 		dropJunk = o.dropJunk;
 		saveMode = o.saveMode;
-		generatorPos = o.generatorPos;
+		generators = o.generators;
+		lastTorchStep = o.lastTorchStep;
 		owner = o.owner;
 		recent = o.recent;
 		recentCount = o.recentCount;
@@ -1006,9 +1011,11 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 					chest.setChanged();
 				}
 			}
-			if (generatorPos != null && level.getBlockEntity(generatorPos) instanceof GeneratorBlockEntity gen) {
-				gen.builderPos = front;
-				gen.setChanged();
+			for (BlockPos gp : generators) {
+				if (level.getBlockEntity(gp) instanceof GeneratorBlockEntity gen) {
+					gen.builderPos = front;
+					gen.setChanged();
+				}
 			}
 			// Old block entity: hand everything over, then remove the old block without drops.
 			this.movedTo = next;
@@ -1240,6 +1247,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			}
 			buildRails(level, next, dir, st, hw);
 			bridgeSteps++;
+			lightUp(level, next, dir, hw);
 			if (st.pillars() && bridgeSteps % (saveMode ? 12 : 4) == 0) {
 				buildPillars(level, next, dir, st, hw);
 			}
@@ -1333,6 +1341,25 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 					}
 				}
 				level.setBlock(p, blockOf(item).defaultBlockState(), 3);
+			}
+		}
+	}
+
+	/** A dark spot (a tunnel through a mountain, or night)? Put a torch on the railing. At most one every few blocks. */
+	private void lightUp(ServerLevel level, BlockPos next, Direction dir, int hw) {
+		if (bridgeSteps - lastTorchStep < 6 || level.getMaxLocalRawBrightness(next) >= 7) {
+			return;
+		}
+		Direction side = dir.getClockWise();
+		BlockState torch = Blocks.TORCH.defaultBlockState();
+		for (int a = -hw; a <= hw; a += 2 * hw) {
+			for (int up = 1; up >= 0; up--) {
+				BlockPos cell = next.relative(side, a).above(up);
+				if (isOpen(level.getBlockState(cell)) && torch.canSurvive(level, cell) && takeItem(level, Items.TORCH)) {
+					level.setBlock(cell, torch, 3);
+					lastTorchStep = bridgeSteps;
+					return;
+				}
 			}
 		}
 	}

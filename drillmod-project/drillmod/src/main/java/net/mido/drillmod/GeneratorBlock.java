@@ -84,7 +84,7 @@ public class GeneratorBlock extends BaseEntityBlock {
 				be.inventory.setItem(i, ItemStack.EMPTY);
 			}
 			if (be.builderPos != null && level.getBlockEntity(be.builderPos) instanceof DrillBlockEntity d) {
-				d.generatorPos = null;
+				d.generators.remove(pos);
 				d.setChanged();
 			}
 		}

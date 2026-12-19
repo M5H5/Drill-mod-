@@ -131,9 +131,11 @@ public class DrillBlock extends BaseEntityBlock {
 			for (int i = 0; i < DrillBlockEntity.SIZE; i++) {
 				be.inventory.setItem(i, ItemStack.EMPTY);
 			}
-			if (be.generatorPos != null && level.getBlockEntity(be.generatorPos) instanceof GeneratorBlockEntity gen) {
-				gen.builderPos = null;
-				gen.setChanged();
+			for (BlockPos gp : be.generators) {
+				if (level.getBlockEntity(gp) instanceof GeneratorBlockEntity gen) {
+					gen.builderPos = null;
+					gen.setChanged();
+				}
 			}
 			// Cut the link: the chest turns back into a normal chest (keeping its items).
 			if (level instanceof ServerLevel serverLevel) {
