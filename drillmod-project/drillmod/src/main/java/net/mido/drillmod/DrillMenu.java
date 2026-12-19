@@ -20,7 +20,7 @@ import net.minecraft.world.level.Level;
 public class DrillMenu extends AbstractContainerMenu {
 	public static final int DIRECTION_BASE = 11;
 	public static final int BOT_BUTTON = 30;
-	public static final int WIDTH_BUTTON = 50;
+	public static final int WIDTH_BUTTON = 70;
 	public static final int LIMIT_BUTTON = 60;   // block limit on/off
 	public static final int JUNK_BUTTON = 61;    // junk: delete / drop
 	public static final int SAVE_BUTTON = 62;    // blocks save mode (Bridge Builder)

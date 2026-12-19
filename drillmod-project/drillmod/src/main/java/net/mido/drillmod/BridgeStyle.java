@@ -39,7 +39,7 @@ public enum BridgeStyle {
 			"dark bricks: the floor", "polished deepslate: supports",
 			"dark brick walls: railings", "chiseled deepslate: lamp posts"),
 	/** Straight, flat, no climbing and no pillars: a road for boats. Blue ice is the fastest ice and never melts. */
-	ICE("Ice boats", true, false, Items.BLUE_ICE, Items.PACKED_ICE, Items.PACKED_ICE, Items.SEA_LANTERN,
+	ICE("Ice bridge", true, false, Items.BLUE_ICE, Items.PACKED_ICE, Items.PACKED_ICE, Items.SEA_LANTERN,
 			"blue ice: fastest for boats, never melts", "(not needed: the road floats)",
 			"packed ice: side walls (never melts)", "sea lanterns: lamp posts");
 
