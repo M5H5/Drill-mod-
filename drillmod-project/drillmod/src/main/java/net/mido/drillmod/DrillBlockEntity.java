@@ -1525,7 +1525,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			if (!blockLimit) {
 				return s;
 			}
-			int cap = 640 * (1 + linkedChests.size());
+			int cap = 640 * Math.max(1, linkedChests.size());   // 10 stacks, +10 for each extra chest
 			keepCount = Math.max(0, Math.min(s.getCount(), cap - countFiller(level)));
 		}
 		int junkCount = s.getCount() - keepCount;
