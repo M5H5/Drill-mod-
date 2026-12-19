@@ -3,6 +3,7 @@ package net.mido.drillmod;
 import java.util.ArrayList;
 import java.util.List;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -24,6 +25,7 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 	private Button widthButton;
 	private Button limitButton;
 	private Button junkButton;
+	private Button saveButton;
 	private final List<Button> oreButtons = new ArrayList<>();
 	private final List<Button> directionButtons = new ArrayList<>();
 	private final List<Button> styleButtons = new ArrayList<>();
@@ -58,6 +60,10 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 			// Left side, under the directions: what to do with items it does not need.
 			limitButton = addRenderableWidget(Button.builder(Component.literal("Block limit: ON"), b -> press(DrillMenu.LIMIT_BUTTON))
 					.pos(this.leftPos - 126, this.topPos + 108).size(122, 16).build());
+			if (menu.bridgeLayout()) {
+				saveButton = addRenderableWidget(Button.builder(Component.literal("Blocks save mode: OFF"), b -> press(DrillMenu.SAVE_BUTTON))
+						.pos(this.leftPos - 126, this.topPos + 144).size(122, 16).build());
+			}
 			junkButton = addRenderableWidget(Button.builder(Component.literal("Junk: delete"), b -> press(DrillMenu.JUNK_BUTTON))
 					.pos(this.leftPos - 126, this.topPos + 126).size(122, 16).build());
 		}
@@ -66,10 +72,10 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 			for (int i = 0; i < BridgeStyle.values().length; i++) {
 				final int id = DrillMenu.STYLE_BASE + i;
 				styleButtons.add(addRenderableWidget(Button.builder(Component.literal(BridgeStyle.byIndex(i).label()), b -> press(id))
-						.pos(this.leftPos + this.imageWidth + 4, this.topPos + 14 + i * 17).size(118, 16).build()));
+						.pos(this.leftPos + this.imageWidth + 4 + (i % 2) * 60, this.topPos + 14 + (i / 2) * 17).size(59, 16).build()));
 			}
 			widthButton = addRenderableWidget(Button.builder(Component.literal("Width: 3"), b -> press(DrillMenu.WIDTH_BUTTON))
-					.pos(this.leftPos + this.imageWidth + 4, this.topPos + 14 + BridgeStyle.values().length * 17).size(118, 16).build());
+					.pos(this.leftPos + this.imageWidth + 4, this.topPos + 14 + ((BridgeStyle.values().length + 1) / 2) * 17).size(119, 16).build());
 		}
 		if (menu.smartLayout()) {
 			// Right side: the Auto mine bot switch, then the ore list (max 5 ores, each gets a reserved slot).
@@ -118,7 +124,10 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 		}
 		for (int i = 0; i < styleButtons.size(); i++) {
 			String label = BridgeStyle.byIndex(i).label();
-			styleButtons.get(i).setMessage(Component.literal(menu.style() == i ? "> " + label + " <" : label));
+			styleButtons.get(i).setMessage(menu.style() == i ? Component.literal(label).withStyle(ChatFormatting.YELLOW) : Component.literal(label));
+		}
+		if (saveButton != null) {
+			saveButton.setMessage(Component.literal("Blocks save mode: " + (menu.saveMode() ? "ON" : "OFF")));
 		}
 		if (limitButton != null) {
 			limitButton.setMessage(Component.literal("Block limit: " + (menu.blockLimit() ? "ON" : "OFF")));
@@ -154,7 +163,7 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 	private void drawBridgeInfo(GuiGraphicsExtractor graphics) {
 		int x = this.leftPos + this.imageWidth + 4;
 		graphics.text(this.font, Component.literal("Choose a bridge:"), x, this.topPos + 2, 0xFFFFFFFF, true);
-		int y = this.topPos + 14 + (BridgeStyle.values().length + 1) * 17 + 6;
+		int y = this.topPos + 14 + (((BridgeStyle.values().length + 1) / 2) + 1) * 17 + 6;
 		graphics.text(this.font, Component.literal("Put these blocks in the drill:"), x, y, 0xFFFFFFFF, true);
 		y += 12;
 		BridgeStyle style = BridgeStyle.byIndex(menu.style());

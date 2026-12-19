@@ -9,5 +9,6 @@ public class DrillModClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		MenuScreens.register(DrillMod.DRILL_MENU, DrillScreen::new);
 		MenuScreens.register(DrillMod.LINKED_CHEST_MENU, LinkedChestScreen::new);
+		MenuScreens.register(DrillMod.GENERATOR_MENU, GeneratorScreen::new);
 	}
 }

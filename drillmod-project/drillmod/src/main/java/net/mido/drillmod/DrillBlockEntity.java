@@ -74,6 +74,8 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	public UUID owner;               // who placed it (gets problem messages)
 	public boolean blockLimit = true; // keep only ~10 stacks of building blocks per chest
 	public boolean dropJunk;         // false = junk vanishes, true = junk drops on the ground
+	public boolean saveMode;         // Bridge Builder: use fewer blocks
+	public BlockPos generatorPos;    // linked Generator robot
 	public long[] recent = new long[24];
 	public int recentCount;
 	public boolean noFuelNotified;
@@ -253,7 +255,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 					case 10 -> b.botMode ? 1 : 0;
 					case 11 -> b.style;
 					case 12 -> b.bridgeWidth;
-					case 13 -> (b.blockLimit ? 1 : 0) | (b.dropJunk ? 2 : 0);
+					case 13 -> (b.blockLimit ? 1 : 0) | (b.dropJunk ? 2 : 0) | (b.saveMode ? 4 : 0);
 					default -> 0;
 				};
 			}
@@ -305,6 +307,10 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		data.store("bridge_width", Codec.INT, bridgeWidth);
 		data.store("block_limit", Codec.BOOL, blockLimit);
 		data.store("drop_junk", Codec.BOOL, dropJunk);
+		data.store("save_mode", Codec.BOOL, saveMode);
+		if (generatorPos != null) {
+			data.store("generator", BlockPos.CODEC, generatorPos);
+		}
 		if (owner != null) {
 			data.store("owner", Codec.STRING, owner.toString());
 		}
@@ -338,6 +344,8 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		bridgeWidth = data.read("bridge_width", Codec.INT).orElse(0);
 		blockLimit = data.read("block_limit", Codec.BOOL).orElse(true);
 		dropJunk = data.read("drop_junk", Codec.BOOL).orElse(false);
+		saveMode = data.read("save_mode", Codec.BOOL).orElse(false);
+		generatorPos = data.read("generator", BlockPos.CODEC).orElse(null);
 		owner = data.read("owner", Codec.STRING).map(UUID::fromString).orElse(null);
 		List<Integer> slots = data.read("ore_slots", Codec.INT.listOf()).orElse(List.of());
 		oreMask = 0;
@@ -389,6 +397,8 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		bridgeWidth = o.bridgeWidth;
 		blockLimit = o.blockLimit;
 		dropJunk = o.dropJunk;
+		saveMode = o.saveMode;
+		generatorPos = o.generatorPos;
 		owner = o.owner;
 		recent = o.recent;
 		recentCount = o.recentCount;
@@ -996,6 +1006,10 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 					chest.setChanged();
 				}
 			}
+			if (generatorPos != null && level.getBlockEntity(generatorPos) instanceof GeneratorBlockEntity gen) {
+				gen.builderPos = front;
+				gen.setChanged();
+			}
 			// Old block entity: hand everything over, then remove the old block without drops.
 			this.movedTo = next;
 			this.moved = true;
@@ -1163,7 +1177,8 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			loadWait++; // the chunk ahead is still loading: wait
 			return;
 		}
-		boolean aboveWater = water && waterY < pos.getY();
+		boolean straight = st.straight();
+		boolean aboveWater = !straight && water && waterY < pos.getY();
 		int dy = 0;
 		if (aboveWater) {
 			// "Flying"? Go down a block at a time so the floor sits just above the water surface.
@@ -1171,7 +1186,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		}
 		BlockPos next = front.offset(0, dy, 0);
 		// Mountain ahead? Climb over it with a rising bridge instead of tunnelling into it.
-		if (!aboveWater && dy == 0 && sliceHasSolid(level, next, dir, hw) && !sliceHasFluid(level, next, dir, hw)) {
+		if (!straight && !aboveWater && dy == 0 && sliceHasSolid(level, next, dir, hw) && !sliceHasFluid(level, next, dir, hw)) {
 			if (bridgeClimb >= 64) {
 				stopWith(ST_BLOCKED);
 				return;
@@ -1200,7 +1215,8 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		if (hull) {
 			// Underwater (or lava): build a sealed tunnel with a 1-block wall around the passage.
 			List<BlockPos> need = new ArrayList<>();
-			for (BlockPos c : hullCells(next, dir, hw)) {
+			int hwHull = saveMode ? 1 : hw;   // save mode: a narrow tunnel underwater
+			for (BlockPos c : hullCells(next, dir, hwHull)) {
 				if (isOpen(level.getBlockState(c))) {
 					need.add(c);
 				}
@@ -1214,7 +1230,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 				takeItem(level, st.deck());
 				level.setBlock(c, wall.defaultBlockState(), 3);
 			}
-			mineSlice(level, behind, dir, hw);
+			mineSlice(level, behind, dir, hwHull);
 			placeTorchBehind(level, pos, dir);
 		} else {
 			mineSlice(level, behind, dir, hw);
@@ -1224,10 +1240,10 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			}
 			buildRails(level, next, dir, st, hw);
 			bridgeSteps++;
-			if (bridgeSteps % 4 == 0) {
+			if (st.pillars() && bridgeSteps % (saveMode ? 12 : 4) == 0) {
 				buildPillars(level, next, dir, st, hw);
 			}
-			if (bridgeSteps % 8 == 0) {
+			if (bridgeSteps % (saveMode ? 16 : 8) == 0) {
 				buildLamps(level, next, dir, st, hw);
 			}
 		}
@@ -1290,12 +1306,12 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	private void buildPillars(ServerLevel level, BlockPos next, Direction dir, BridgeStyle st, int hw) {
 		Direction side = dir.getClockWise();
 		RandomSource r = level.getRandom();
-		int[] offsets = hw >= 2 ? new int[] {-hw, 0, hw} : new int[] {-hw, hw};
+		int[] offsets = (hw >= 2 && !saveMode) ? new int[] {-hw, 0, hw} : new int[] {-hw, hw};
 		for (int a : offsets) {
 			BlockPos top = next.below(2).relative(side, a);
 			BlockPos ground = top;
 			boolean found = false;
-			for (int i = 0; i < 30; i++) {
+			for (int i = 0; i < (saveMode ? 14 : 30); i++) {
 				if (level.isOutsideBuildHeight(ground) || !level.hasChunkAt(ground)) {
 					break;
 				}
@@ -1379,7 +1395,20 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		return out;
 	}
 
-	private static ItemStack insert(Container c, int from, int to, ItemStack stack) {
+	static ItemStack insertAll(Container c, ItemStack stack) {
+		return insert(c, 0, c.getContainerSize(), stack.copy());
+	}
+
+	/** The generator robot delivers blocks here. Returns what did not fit. */
+	public ItemStack receive(ServerLevel level, ItemStack stack) {
+		return store(level, stack);
+	}
+
+	public int stockOf(ServerLevel level, Item item) {
+		return countItem(level, item);
+	}
+
+	static ItemStack insert(Container c, int from, int to, ItemStack stack) {
 		for (int i = from; i < to && !stack.isEmpty(); i++) {
 			ItemStack s = c.getItem(i);
 			if (!s.isEmpty() && ItemStack.isSameItemSameComponents(s, stack)) {
