@@ -12,15 +12,27 @@ import net.minecraft.world.MenuProvider;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseEntityBlock;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.phys.BlockHitResult;
 
 /** A chest that is linked to a Smart Drill. Glows, sparkles, and has drill controls in its screen. */
 public class LinkedChestBlock extends BaseEntityBlock {
+	/** false = linked to a Smart Drill (cyan), true = linked to a Bridge Builder (red + gold). */
+	public static final BooleanProperty BRIDGE = BooleanProperty.create("bridge");
+
 	public LinkedChestBlock(Properties properties) {
 		super(properties);
+		registerDefaultState(stateDefinition.any().setValue(BRIDGE, false));
+	}
+
+	@Override
+	protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+		builder.add(BRIDGE);
 	}
 
 	@Override
@@ -74,7 +86,7 @@ public class LinkedChestBlock extends BaseEntityBlock {
 	@Override
 	public void animateTick(BlockState state, Level level, BlockPos pos, RandomSource random) {
 		if (random.nextInt(6) == 0) {
-			level.addParticle(ParticleTypes.END_ROD,
+			level.addParticle(state.getValue(BRIDGE) ? ParticleTypes.FLAME : ParticleTypes.END_ROD,
 					pos.getX() + random.nextDouble(), pos.getY() + 1.05, pos.getZ() + random.nextDouble(),
 					0.0, 0.02, 0.0);
 		}

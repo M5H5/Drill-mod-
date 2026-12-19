@@ -1,0 +1,8 @@
+{
+ "parent": "minecraft:block/cube_column",
+ "textures": {
+  "end": "drillmod:block/linked_chest_bridge_top",
+  "side": "drillmod:block/linked_chest_bridge_side",
+  "particle": "drillmod:block/linked_chest_bridge_side"
+ }
+}

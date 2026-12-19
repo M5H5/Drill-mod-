@@ -1,1 +1,10 @@
-{"variants": {"": {"model": "drillmod:block/linked_chest"}}}
+{
+ "variants": {
+  "bridge=false": {
+   "model": "drillmod:block/linked_chest"
+  },
+  "bridge=true": {
+   "model": "drillmod:block/linked_chest_bridge"
+  }
+ }
+}

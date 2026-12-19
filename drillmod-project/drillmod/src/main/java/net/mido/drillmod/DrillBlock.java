@@ -79,6 +79,9 @@ public class DrillBlock extends BaseEntityBlock {
 	public void setPlacedBy(Level level, BlockPos pos, BlockState state, LivingEntity placer, ItemStack stack) {
 		super.setPlacedBy(level, pos, state, placer, stack);
 		if (!level.isClientSide() && level.getBlockEntity(pos) instanceof DrillBlockEntity be) {
+			if (placer instanceof Player placingPlayer) {
+				be.owner = placingPlayer.getUUID();
+			}
 			be.origin = pos.immutable();
 			be.originFacing = state.getValue(FACING);
 			if (smart) {

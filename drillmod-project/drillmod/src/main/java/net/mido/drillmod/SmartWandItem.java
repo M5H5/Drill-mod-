@@ -91,6 +91,7 @@ public class SmartWandItem extends Item {
 						}
 						chest.drillPos = pendingDrill.immutable();
 						chest.setChanged();
+						serverLevel.setBlock(pos, state.setValue(LinkedChestBlock.BRIDGE, drill.isBridge()), 3);
 						drill.linkedChests.add(pos.immutable());
 						drill.setChanged();
 						say(player, "Chest linked to the Smart Drill (" + drill.linkedChests.size() + "/" + DrillBlockEntity.MAX_CHESTS + ").");

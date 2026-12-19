@@ -27,7 +27,7 @@ import net.minecraft.world.level.storage.ValueOutput;
 
 import net.fabricmc.fabric.api.menu.v1.ExtendedMenuProvider;
 
-public class LinkedChestBlockEntity extends BlockEntity implements ExtendedMenuProvider<BlockPos> {
+public class LinkedChestBlockEntity extends BlockEntity implements ExtendedMenuProvider<BlockPos>, net.minecraft.world.Container {
 	public static final int SIZE = 27;
 
 	public SimpleContainer inventory = new SimpleContainer(SIZE);
@@ -56,7 +56,8 @@ public class LinkedChestBlockEntity extends BlockEntity implements ExtendedMenuP
 				chest.setItem(i, ItemStack.EMPTY);
 			}
 		}
-		level.setBlock(chestPos, DrillMod.LINKED_CHEST.defaultBlockState(), 3);
+		boolean forBridge = level.getBlockEntity(drillPos) instanceof DrillBlockEntity target && target.isBridge();
+		level.setBlock(chestPos, DrillMod.LINKED_CHEST.defaultBlockState().setValue(LinkedChestBlock.BRIDGE, forBridge), 3);
 		if (level.getBlockEntity(chestPos) instanceof LinkedChestBlockEntity be) {
 			be.chestFacing = facing;
 			be.drillPos = drillPos.immutable();
@@ -93,6 +94,50 @@ public class LinkedChestBlockEntity extends BlockEntity implements ExtendedMenuP
 	public net.minecraft.world.Container fuelContainer() {
 		DrillBlockEntity d = drill();
 		return d != null ? d.inventory : new SimpleContainer(DrillBlockEntity.SIZE);
+	}
+
+	// ---- Container: lets hoppers (and anything else) put items in and take items out
+	@Override
+	public int getContainerSize() {
+		return inventory.getContainerSize();
+	}
+
+	@Override
+	public boolean isEmpty() {
+		return inventory.isEmpty();
+	}
+
+	@Override
+	public ItemStack getItem(int slot) {
+		return inventory.getItem(slot);
+	}
+
+	@Override
+	public ItemStack removeItem(int slot, int amount) {
+		ItemStack result = inventory.removeItem(slot, amount);
+		setChanged();
+		return result;
+	}
+
+	@Override
+	public ItemStack removeItemNoUpdate(int slot) {
+		return inventory.removeItemNoUpdate(slot);
+	}
+
+	@Override
+	public void setItem(int slot, ItemStack stack) {
+		inventory.setItem(slot, stack);
+		setChanged();
+	}
+
+	@Override
+	public boolean stillValid(Player player) {
+		return !isRemoved() && player.distanceToSqr(worldPosition.getX() + 0.5, worldPosition.getY() + 0.5, worldPosition.getZ() + 0.5) <= 64.0;
+	}
+
+	@Override
+	public void clearContent() {
+		inventory.clearContent();
 	}
 
 	public ContainerData data() {

@@ -50,6 +50,7 @@ public class LinkedChestScreen extends AbstractContainerScreen<LinkedChestMenu> 
 			case DrillBlockEntity.ST_FULL -> "Stopped: inventory full";
 			case DrillBlockEntity.ST_LAVA -> "Stopped: lava ahead";
 			case DrillBlockEntity.ST_WATER -> "Stopped: water ahead";
+			case DrillBlockEntity.ST_LOOP -> "Stopped: stuck in a loop";
 			case DrillBlockEntity.ST_BLOCKED -> "Stopped: path blocked";
 			case DrillBlockEntity.ST_NEEDS_BLOCKS -> "Stopped: needs blocks";
 			case DrillBlockEntity.ST_ARRIVED -> "Back at its start";
@@ -68,7 +69,8 @@ public class LinkedChestScreen extends AbstractContainerScreen<LinkedChestMenu> 
 			case DrillBlockEntity.MODE_IDLE -> bridge ? "Start the bridge builder" : "Start the drill";
 			default -> "No drill connected";
 		}));
-		storeButton.setMessage(Component.literal("Store items in this chest: " + (menu.storeHere() ? "ON" : "OFF")));
+		String storeLabel = bridge ? "Use blocks from this chest: " : "Store items in this chest: ";
+		storeButton.setMessage(Component.literal(storeLabel + (menu.storeHere() ? "ON" : "OFF")));
 		statusButton.setMessage(Component.literal("Fuel " + menu.fuelPercent() + "%  |  " + statusText()));
 		extractBackground(graphics, mouseX, mouseY, partialTick);
 		super.extractRenderState(graphics, mouseX, mouseY, partialTick);

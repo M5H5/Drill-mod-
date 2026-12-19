@@ -22,6 +22,8 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 	private Button statusButton;
 	private Button botButton;
 	private Button widthButton;
+	private Button limitButton;
+	private Button junkButton;
 	private final List<Button> oreButtons = new ArrayList<>();
 	private final List<Button> directionButtons = new ArrayList<>();
 	private final List<Button> styleButtons = new ArrayList<>();
@@ -39,7 +41,7 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 		styleButtons.clear();
 
 		// Row 0: fuel slot (left) + start/stop.  Row 1: fuel level + status.
-		startButton = addRenderableWidget(Button.builder(Component.literal("Start drill"), b -> press(0))
+		startButton = addRenderableWidget(Button.builder(Component.literal(menu.bridgeLayout() ? "Start builder" : "Start drill"), b -> press(0))
 				.pos(this.leftPos + 28, this.topPos + 17).size(142, 18).build());
 		statusButton = addRenderableWidget(Button.builder(Component.literal(""), b -> { })
 				.pos(this.leftPos + 6, this.topPos + 35).size(164, 18).build());
@@ -52,6 +54,13 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 					.pos(this.leftPos - 66, this.topPos + i * 17).size(62, 16).build()));
 		}
 
+		if (menu.smartLayout() || menu.bridgeLayout()) {
+			// Left side, under the directions: what to do with items it does not need.
+			limitButton = addRenderableWidget(Button.builder(Component.literal("Block limit: ON"), b -> press(DrillMenu.LIMIT_BUTTON))
+					.pos(this.leftPos - 126, this.topPos + 108).size(122, 16).build());
+			junkButton = addRenderableWidget(Button.builder(Component.literal("Junk: delete"), b -> press(DrillMenu.JUNK_BUTTON))
+					.pos(this.leftPos - 126, this.topPos + 126).size(122, 16).build());
+		}
 		if (menu.bridgeLayout()) {
 			// Right side: pick the bridge look.
 			for (int i = 0; i < BridgeStyle.values().length; i++) {
@@ -87,6 +96,7 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 			case DrillBlockEntity.ST_FULL -> "Inventory full";
 			case DrillBlockEntity.ST_LAVA -> "LAVA ahead!";
 			case DrillBlockEntity.ST_WATER -> "Water ahead!";
+			case DrillBlockEntity.ST_LOOP -> "Stuck in a loop!";
 			case DrillBlockEntity.ST_BLOCKED -> "Path blocked";
 			case DrillBlockEntity.ST_NEEDS_BLOCKS -> "Needs blocks";
 			case DrillBlockEntity.ST_STOPPED -> "Stopped";
@@ -96,7 +106,8 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 	}
 
 	private void refreshButtons() {
-		startButton.setMessage(Component.literal(menu.mode() == DrillBlockEntity.MODE_IDLE ? "Start drill" : "Stop drill"));
+		String machine = menu.bridgeLayout() ? "builder" : "drill";
+		startButton.setMessage(Component.literal((menu.mode() == DrillBlockEntity.MODE_IDLE ? "Start " : "Stop ") + machine));
 		statusButton.setMessage(Component.literal("Fuel " + menu.fuelPercent() + "%   |   " + statusText()));
 
 		Direction facing = menu.facing();
@@ -108,6 +119,12 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 		for (int i = 0; i < styleButtons.size(); i++) {
 			String label = BridgeStyle.byIndex(i).label();
 			styleButtons.get(i).setMessage(Component.literal(menu.style() == i ? "> " + label + " <" : label));
+		}
+		if (limitButton != null) {
+			limitButton.setMessage(Component.literal("Block limit: " + (menu.blockLimit() ? "ON" : "OFF")));
+		}
+		if (junkButton != null) {
+			junkButton.setMessage(Component.literal("Junk: " + (menu.dropJunk() ? "drop on ground" : "delete")));
 		}
 		if (widthButton != null) {
 			widthButton.setMessage(Component.literal("Width: " + (3 + 2 * menu.width()) + " blocks"));

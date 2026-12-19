@@ -4,7 +4,9 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
+import com.mojang.logging.LogUtils;
 import com.mojang.serialization.Codec;
 
 import net.minecraft.core.BlockPos;
@@ -37,18 +39,21 @@ import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 
 import net.fabricmc.fabric.api.menu.v1.ExtendedMenuProvider;
+import org.slf4j.Logger;
 
 public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvider<BlockPos> {
+	private static final Logger LOGGER = LogUtils.getLogger();
+
 	public static final int STORAGE = 27;
 	public static final int FUEL_SLOT = 27;
 	public static final int ORE_BASE = 28;   // 5 reserved ore slots: 28..32
 	public static final int ORE_SLOTS = 5;
 	public static final int SIZE = 33;
-	public static final int MAX_CHESTS = 4;
+	public static final int MAX_CHESTS = 256;   // effectively unlimited
 
 	public static final int MODE_IDLE = 0, MODE_WORK = 1, MODE_RETURN = 2;
 	public static final int ST_OK = 0, ST_NO_FUEL = 1, ST_FULL = 2, ST_LAVA = 3, ST_BLOCKED = 4,
-			ST_NEEDS_BLOCKS = 5, ST_STOPPED = 6, ST_ARRIVED = 7, ST_WATER = 8;
+			ST_NEEDS_BLOCKS = 5, ST_STOPPED = 6, ST_ARRIVED = 7, ST_WATER = 8, ST_LOOP = 9;
 
 	private static final int SCAN_RADIUS = 64;
 	private static final Set<Item> FILLER = Set.of(Items.COBBLESTONE, Items.COBBLED_DEEPSLATE, Items.STONE,
@@ -60,12 +65,20 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	public int burnTime;
 	public int burnTotal;
 	public int burnSpeed = 100;     // % speed of the fuel that is burning right now
-	public int mode = MODE_WORK;
+	public int mode = MODE_IDLE;     // never starts by itself: press Start
 	public int status = ST_OK;
 	public int cooldown;
 	public int oreMask;
 	public int[] oreSlot = {-1, -1, -1, -1, -1};
 	public boolean botMode;         // "Auto mine bot"
+	public UUID owner;               // who placed it (gets problem messages)
+	public boolean blockLimit = true; // keep only ~10 stacks of building blocks per chest
+	public boolean dropJunk;         // false = junk vanishes, true = junk drops on the ground
+	public long[] recent = new long[24];
+	public int recentCount;
+	public boolean noFuelNotified;
+	public int bridgeClimb;
+	private ServerLevel workLevel;
 	public BlockPos origin;
 	public Direction originFacing = Direction.NORTH;
 	public List<BlockPos> linkedChests = new ArrayList<>();
@@ -208,6 +221,11 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		};
 	}
 
+	/** Things a player put there on purpose: never broken (chests, furnaces..., torches, lanterns). */
+	private static boolean isProtected(BlockState s) {
+		return s.hasBlockEntity() || isTorch(s) || s.is(Blocks.LANTERN) || s.is(Blocks.SOUL_LANTERN);
+	}
+
 	private static boolean isTorch(BlockState s) {
 		return s.is(Blocks.TORCH) || s.is(Blocks.WALL_TORCH) || s.is(Blocks.SOUL_TORCH)
 				|| s.is(Blocks.SOUL_WALL_TORCH) || s.is(Blocks.REDSTONE_TORCH) || s.is(Blocks.REDSTONE_WALL_TORCH);
@@ -234,6 +252,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 					case 10 -> b.botMode ? 1 : 0;
 					case 11 -> b.style;
 					case 12 -> b.bridgeWidth;
+					case 13 -> (b.blockLimit ? 1 : 0) | (b.dropJunk ? 2 : 0);
 					default -> 0;
 				};
 			}
@@ -244,7 +263,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 
 			@Override
 			public int getCount() {
-				return 13;
+				return 14;
 			}
 		};
 	}
@@ -283,6 +302,11 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		data.store("bot_mode", Codec.BOOL, botMode);
 		data.store("style", Codec.INT, style);
 		data.store("bridge_width", Codec.INT, bridgeWidth);
+		data.store("block_limit", Codec.BOOL, blockLimit);
+		data.store("drop_junk", Codec.BOOL, dropJunk);
+		if (owner != null) {
+			data.store("owner", Codec.STRING, owner.toString());
+		}
 		List<Integer> slots = new ArrayList<>();
 		for (int k = 0; k < ORE_SLOTS; k++) {
 			slots.add(oreSlot[k]);
@@ -305,12 +329,15 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		burnTime = data.read("burn_time", Codec.INT).orElse(0);
 		burnTotal = data.read("burn_total", Codec.INT).orElse(0);
 		burnSpeed = data.read("burn_speed", Codec.INT).orElse(100);
-		mode = data.read("mode", Codec.INT).orElse(MODE_WORK);
+		mode = data.read("mode", Codec.INT).orElse(MODE_IDLE);
 		status = data.read("status", Codec.INT).orElse(ST_OK);
 		useLinked = data.read("use_linked", Codec.BOOL).orElse(true);
 		botMode = data.read("bot_mode", Codec.BOOL).orElse(false);
 		style = data.read("style", Codec.INT).orElse(0);
 		bridgeWidth = data.read("bridge_width", Codec.INT).orElse(0);
+		blockLimit = data.read("block_limit", Codec.BOOL).orElse(true);
+		dropJunk = data.read("drop_junk", Codec.BOOL).orElse(false);
+		owner = data.read("owner", Codec.STRING).map(UUID::fromString).orElse(null);
 		List<Integer> slots = data.read("ore_slots", Codec.INT.listOf()).orElse(List.of());
 		oreMask = 0;
 		for (int k = 0; k < ORE_SLOTS; k++) {
@@ -359,6 +386,13 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		style = o.style;
 		bridgeSteps = o.bridgeSteps;
 		bridgeWidth = o.bridgeWidth;
+		blockLimit = o.blockLimit;
+		dropJunk = o.dropJunk;
+		owner = o.owner;
+		recent = o.recent;
+		recentCount = o.recentCount;
+		noFuelNotified = o.noFuelNotified;
+		bridgeClimb = o.bridgeClimb;
 		dropHandled = false;
 	}
 
@@ -368,12 +402,14 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		if (!(level instanceof ServerLevel serverLevel) || be.mode == MODE_IDLE || be.moved) {
 			return;
 		}
+		be.workLevel = serverLevel;
 		if (be.burnTime <= 0) {
 			be.pullFuelFromChests(serverLevel);
 			ItemStack fuel = be.inventory.getItem(FUEL_SLOT);
 			int ticks = FuelUtil.burnTicks(fuel);
 			if (ticks > 0) {
 				be.burnSpeed = FuelUtil.speedPercent(fuel);
+				be.noFuelNotified = false;
 				fuel.shrink(1);
 				if (fuel.isEmpty()) {
 					be.inventory.setItem(FUEL_SLOT, ItemStack.EMPTY);
@@ -383,6 +419,10 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 				be.setChanged();
 			} else {
 				be.status = ST_NO_FUEL;
+				if (!be.noFuelNotified) {
+					be.noFuelNotified = true;
+					be.notifyOwner("no fuel");
+				}
 				return;
 			}
 		}
@@ -432,6 +472,53 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		status = why;
 		scanning = false;
 		setChanged();
+		if (why != ST_STOPPED && why != ST_ARRIVED) {
+			notifyOwner(reasonText(why));
+		}
+	}
+
+	private static String reasonText(int why) {
+		return switch (why) {
+			case ST_FULL -> "inventory full";
+			case ST_LAVA -> "lava ahead";
+			case ST_WATER -> "water ahead";
+			case ST_BLOCKED -> "path blocked";
+			case ST_NEEDS_BLOCKS -> "needs more building blocks";
+			case ST_LOOP -> "stuck in a loop (going back and forth)";
+			case ST_NO_FUEL -> "no fuel";
+			default -> "stopped";
+		};
+	}
+
+	/** Problem log: chat message to whoever placed it (if online) + the server log. */
+	private void notifyOwner(String reason) {
+		BlockPos p = worldPosition;
+		String name = getBlockState().getBlock().getName().getString();
+		LOGGER.warn("[DrillMod] {} at {} {} {} stopped: {}", name, p.getX(), p.getY(), p.getZ(), reason);
+		if (owner != null && workLevel != null && workLevel.getServer() != null) {
+			ServerPlayer player = workLevel.getServer().getPlayerList().getPlayer(owner);
+			if (player != null) {
+				player.sendSystemMessage(Component.literal("[Drill Mod] " + name + " at " + p.getX() + ", " + p.getY() + ", " + p.getZ()
+						+ " stopped: " + reason));
+			}
+		}
+	}
+
+	private void recordPos(BlockPos p) {
+		recent[recentCount % recent.length] = p.asLong();
+		recentCount++;
+	}
+
+	/** True when the last 24 moves only visited a handful of positions (going back and forth). */
+	private boolean isLooping() {
+		if (recentCount < recent.length) {
+			return false;
+		}
+		Set<Long> unique = new HashSet<>();
+		for (long v : recent) {
+			unique.add(v);
+		}
+		return unique.size() <= 4;
 	}
 
 	private void step(ServerLevel level, BlockPos pos, BlockState state) {
@@ -475,6 +562,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 
 		Direction chosen = null;
 		Direction sealChoice = null;
+		Direction throughChoice = null;
 		int failure = ST_BLOCKED;
 		for (Direction d : candidateDirections(pos, facing)) {
 			int result = check(level, pos, d);
@@ -501,6 +589,9 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 				sealChoice = d;
 			} else if (sealChoice == null) {
 				failure = ST_NEEDS_BLOCKS;
+				if (throughChoice == null) {
+					throughChoice = d; // no blocks to seal with: if nothing else works, go straight through
+				}
 			}
 		}
 		if (chosen == null) {
@@ -508,6 +599,9 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			if (chosen != null) {
 				sealFluids(level, pos, chosen); // wall off lava/water with the drill's own blocks
 			}
+		}
+		if (chosen == null && throughChoice != null) {
+			chosen = throughChoice;
 		}
 		if (chosen == null) {
 			if (smart && botMode && mode == MODE_WORK && target != null && failure == ST_BLOCKED) {
@@ -522,7 +616,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			stopWith(failure);
 			return;
 		}
-		if (smart && chosen.getAxis().isHorizontal() && !ensureFloor(level, pos, chosen)) {
+		if (smart && chosen.getAxis().isHorizontal() && chosen != throughChoice && !ensureFloor(level, pos, chosen)) {
 			stopWith(ST_NEEDS_BLOCKS);
 			return;
 		}
@@ -749,11 +843,14 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		}
 		for (BlockPos c : plane(front, dir, 1)) {
 			BlockState s = level.getBlockState(c);
-			if (s.isAir() || isTorch(s)) {
+			if (s.isAir()) {
 				continue;
 			}
-			if (s.getDestroySpeed(level, c) < 0 || s.hasBlockEntity()) {
+			if (s.getDestroySpeed(level, c) < 0) {
 				return ST_BLOCKED;
+			}
+			if (isProtected(s) && c.equals(front)) {
+				return ST_BLOCKED; // a chest etc. right in the way: go around it (it is never broken)
 			}
 		}
 		return ST_OK;
@@ -814,8 +911,8 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		ItemStack tool = new ItemStack(Items.DIAMOND_PICKAXE);
 		for (BlockPos c : plane(pos.relative(dir), dir, 1, hw)) {
 			BlockState s = level.getBlockState(c);
-			if (isTorch(s)) {
-				continue; // never break torches
+			if (isProtected(s)) {
+				continue; // never break chests, torches and other things a player placed
 			}
 			if (s.getBlock() instanceof LiquidBlock) {
 				level.setBlock(c, Blocks.AIR.defaultBlockState(), 3);
@@ -868,6 +965,11 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		level.setBlock(front, newState, 3);
 		if (level.getBlockEntity(front) instanceof DrillBlockEntity next) {
 			next.copyFrom(this);
+			next.workLevel = level;
+			next.recordPos(front);
+			if (next.isLooping()) {
+				next.stopWith(ST_LOOP);
+			}
 			next.setChanged();
 			for (BlockPos cp : linkedChests) {
 				if (level.getBlockEntity(cp) instanceof LinkedChestBlockEntity chest) {
@@ -912,6 +1014,38 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		return n;
 	}
 
+	private static boolean sliceHasSolid(ServerLevel level, BlockPos next, Direction dir, int hw) {
+		for (BlockPos c : plane(next, dir, 1, hw)) {
+			BlockState cs = level.getBlockState(c);
+			if (!isOpen(cs) && !isTorch(cs)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean sliceHasFluid(ServerLevel level, BlockPos next, Direction dir, int hw) {
+		List<BlockPos> cells = new ArrayList<>(plane(next, dir, 1, hw));
+		cells.addAll(plane(next.relative(dir), dir, 1, hw));
+		for (BlockPos c : cells) {
+			if (!level.getFluidState(c).isEmpty()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean regionHasLava(ServerLevel level, BlockPos next, Direction dir, int hw) {
+		List<BlockPos> region = new ArrayList<>(plane(next, dir, 2, hw + 1));
+		region.addAll(plane(next.relative(dir), dir, 1, hw));
+		for (BlockPos c : region) {
+			if (level.getFluidState(c).is(FluidTags.LAVA)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private static boolean regionHasFluid(ServerLevel level, BlockPos next, Direction dir, int hw) {
 		List<BlockPos> region = new ArrayList<>(plane(next, dir, 2, hw + 1));
 		region.addAll(plane(next.relative(dir), dir, 1, hw));
@@ -950,10 +1084,13 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		}
 		for (BlockPos c : plane(next, dir, 1, hw)) {
 			BlockState s = level.getBlockState(c);
-			if (s.isAir() || isTorch(s)) {
+			if (s.isAir()) {
 				continue;
 			}
-			if (s.getDestroySpeed(level, c) < 0 || s.hasBlockEntity()) {
+			if (s.getDestroySpeed(level, c) < 0) {
+				return ST_BLOCKED;
+			}
+			if (isProtected(s) && c.equals(next)) {
 				return ST_BLOCKED;
 			}
 		}
@@ -1002,6 +1139,18 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			dy = Integer.compare(waterY + 2, pos.getY());
 		}
 		BlockPos next = front.offset(0, dy, 0);
+		// Mountain ahead? Climb over it with a rising bridge instead of tunnelling into it.
+		if (!aboveWater && dy == 0 && sliceHasSolid(level, next, dir, hw) && !sliceHasFluid(level, next, dir, hw)) {
+			if (bridgeClimb >= 64) {
+				stopWith(ST_BLOCKED);
+				return;
+			}
+			bridgeClimb++;
+			dy = 1;
+			next = front.above();
+		} else if (dy != 0 || !sliceHasSolid(level, next, dir, hw)) {
+			bridgeClimb = 0;
+		}
 		BlockPos behind = next.relative(dir.getOpposite());
 
 		int result = checkBridge(level, next, dir, hw);
@@ -1023,7 +1172,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			return;
 		}
 
-		boolean hull = !aboveWater && regionHasFluid(level, next, dir, hw);
+		boolean hull = !aboveWater && (sliceHasFluid(level, next, dir, hw) || regionHasLava(level, next, dir, hw));
 		if (hull) {
 			// Underwater (or lava): build a sealed tunnel with a 1-block wall around the passage.
 			List<BlockPos> need = new ArrayList<>();
@@ -1233,6 +1382,12 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	 */
 	private ItemStack store(ServerLevel level, ItemStack stack) {
 		ItemStack rest = stack.copy();
+		if (isSmart() || isBridge()) {
+			rest = cleanup(level, rest);
+			if (rest.isEmpty()) {
+				return rest;
+			}
+		}
 		for (int k = 0; k < ORE_SLOTS && !rest.isEmpty(); k++) {
 			if (oreSlot[k] >= 0 && dropsOf(oreSlot[k], rest.getItem())) {
 				ItemStack held = inventory.getItem(ORE_BASE + k);
@@ -1251,6 +1406,53 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			rest = insert(inventory, 0, STORAGE, rest);
 		}
 		return rest;
+	}
+
+	/** 0 = always keep (ores, fuel, torches), 1 = building block, 2 = junk. */
+	private int classify(ItemStack s) {
+		Item it = s.getItem();
+		for (int o = 0; o < DrillMod.ORES.size(); o++) {
+			if (dropsOf(o, it)) {
+				return 0;
+			}
+		}
+		if (it == Items.TORCH || FuelUtil.isChestFuel(s)) {
+			return 0;
+		}
+		if (isBridge()) {
+			for (Item needed : BridgeStyle.byIndex(style).needed()) {
+				if (needed == it) {
+					return 0;
+				}
+			}
+			return 2;
+		}
+		return FILLER.contains(it) ? 1 : 2;
+	}
+
+	/**
+	 * Smart Drill / Bridge Builder only keep what they can use. Building blocks are capped at 10 stacks
+	 * per storage (its own + each linked chest) while "Block limit" is ON. Everything else is junk:
+	 * it vanishes, or drops on the ground if "Junk: drop" is selected.
+	 */
+	private ItemStack cleanup(ServerLevel level, ItemStack s) {
+		int kind = classify(s);
+		if (kind == 0) {
+			return s;
+		}
+		int keepCount = 0;
+		if (kind == 1) {
+			if (!blockLimit) {
+				return s;
+			}
+			int cap = 640 * (1 + linkedChests.size());
+			keepCount = Math.max(0, Math.min(s.getCount(), cap - countFiller(level)));
+		}
+		int junkCount = s.getCount() - keepCount;
+		if (junkCount > 0 && dropJunk) {
+			Block.popResource(level, worldPosition, s.copyWithCount(junkCount));
+		}
+		return keepCount > 0 ? s.copyWithCount(keepCount) : ItemStack.EMPTY;
 	}
 
 	private boolean takeItem(ServerLevel level, Item item) {

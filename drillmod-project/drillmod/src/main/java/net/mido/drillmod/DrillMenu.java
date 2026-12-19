@@ -21,6 +21,8 @@ public class DrillMenu extends AbstractContainerMenu {
 	public static final int DIRECTION_BASE = 11;
 	public static final int BOT_BUTTON = 30;
 	public static final int WIDTH_BUTTON = 50;
+	public static final int LIMIT_BUTTON = 60;   // block limit on/off
+	public static final int JUNK_BUTTON = 61;    // junk: delete / drop
 	public static final int STYLE_BASE = 40;   // 40..43 = bridge styles
 	public static final Direction[] DIRECTIONS = {
 			Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST, Direction.UP, Direction.DOWN};
@@ -32,7 +34,7 @@ public class DrillMenu extends AbstractContainerMenu {
 
 	/** Client side. */
 	public DrillMenu(int containerId, Inventory playerInventory, BlockPos pos) {
-		this(containerId, playerInventory, new SimpleContainer(DrillBlockEntity.SIZE), new SimpleContainerData(13), null,
+		this(containerId, playerInventory, new SimpleContainer(DrillBlockEntity.SIZE), new SimpleContainerData(14), null,
 				playerInventory.player.level().getBlockState(pos).getBlock() instanceof DrillBlock d && d.smart,
 				playerInventory.player.level().getBlockState(pos).getBlock() instanceof DrillBlock e && e.bridge);
 	}
@@ -91,6 +93,8 @@ public class DrillMenu extends AbstractContainerMenu {
 	public boolean bridgeLayout() { return bridge; }
 	public int style() { return data.get(11); }
 	public int width() { return data.get(12); }
+	public boolean blockLimit() { return (data.get(13) & 1) != 0; }
+	public boolean dropJunk() { return (data.get(13) & 2) != 0; }
 	public int mode() { return data.get(0); }
 	public int fuelPercent() { return data.get(1); }
 	public int status() { return data.get(2); }
@@ -126,6 +130,12 @@ public class DrillMenu extends AbstractContainerMenu {
 		} else if (id == BOT_BUTTON && d.isSmart()) {
 			d.botMode = !d.botMode;
 			d.target = null;
+			d.setChanged();
+		} else if (id == LIMIT_BUTTON && (d.isSmart() || d.isBridge())) {
+			d.blockLimit = !d.blockLimit;
+			d.setChanged();
+		} else if (id == JUNK_BUTTON && (d.isSmart() || d.isBridge())) {
+			d.dropJunk = !d.dropJunk;
 			d.setChanged();
 		} else if (id == WIDTH_BUTTON) {
 			if (d.isBridge()) {
