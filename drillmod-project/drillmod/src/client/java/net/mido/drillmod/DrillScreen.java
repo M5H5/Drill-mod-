@@ -157,6 +157,14 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 		if (menu.bridgeLayout()) {
 			drawBridgeInfo(graphics);
 		}
+		if (menu.smartLayout()) {
+			int x = this.leftPos + this.imageWidth + 4;
+			int y = this.topPos + 20 + DrillMod.ORES.size() * 17 + 8;
+			graphics.text(this.font, Component.literal("The two slots on the right:"), x, y, 0xFFFFFFFF, true);
+			graphics.text(this.font, Component.literal("Heart of the Sea = walks through water"), x, y + 11, 0xFF55FFFF, true);
+			graphics.text(this.font, Component.literal("Magma Cream / Lava Bucket = walks"), x, y + 22, 0xFFFFAA00, true);
+			graphics.text(this.font, Component.literal("through lava"), x, y + 33, 0xFFFFAA00, true);
+		}
 	}
 
 	/** Explains which blocks the chosen bridge needs, and what each one is. */

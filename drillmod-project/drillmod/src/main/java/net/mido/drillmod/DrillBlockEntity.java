@@ -48,7 +48,9 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	public static final int FUEL_SLOT = 27;
 	public static final int ORE_BASE = 28;   // 5 reserved ore slots: 28..32
 	public static final int ORE_SLOTS = 5;
-	public static final int SIZE = 33;
+	public static final int WATER_SLOT = 33;  // Smart Drill: Heart of the Sea
+	public static final int LAVA_SLOT = 34;   // Smart Drill: Magma Cream / Lava Bucket
+	public static final int SIZE = 35;
 	public static final int MAX_CHESTS = 256;   // effectively unlimited
 
 	public static final int MODE_IDLE = 0, MODE_WORK = 1, MODE_RETURN = 2;
@@ -113,6 +115,36 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 
 	public DrillBlockEntity(BlockPos pos, BlockState state) {
 		super(DrillMod.DRILL_BE, pos, state);
+	}
+
+	/** The item that lets the Smart Drill walk through water. */
+	public static boolean isWaterItem(ItemStack s) {
+		return s.is(Items.HEART_OF_THE_SEA);
+	}
+
+	/** The items that let the Smart Drill walk through lava. */
+	public static boolean isLavaItem(ItemStack s) {
+		return s.is(Items.MAGMA_CREAM) || s.is(Items.LAVA_BUCKET);
+	}
+
+	private boolean walksWater() {
+		return isWaterItem(inventory.getItem(WATER_SLOT));
+	}
+
+	private boolean walksLava() {
+		return isLavaItem(inventory.getItem(LAVA_SLOT));
+	}
+
+	/** How many water/lava cells around the next slice still need a real block (the rest are handled by the magic items). */
+	private int plugsNeedingBlocks(ServerLevel level, List<BlockPos> plugs) {
+		int n = 0;
+		for (BlockPos c : plugs) {
+			boolean lava = level.getFluidState(c).is(FluidTags.LAVA);
+			if (lava ? !walksLava() : !walksWater()) {
+				n++;
+			}
+		}
+		return n;
 	}
 
 	public boolean isBridge() {
@@ -580,6 +612,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		Direction chosen = null;
 		Direction sealChoice = null;
 		Direction throughChoice = null;
+		boolean sealNow = false;
 		boolean loading = false;
 		int failure = ST_BLOCKED;
 		for (Direction d : candidateDirections(pos, facing)) {
@@ -602,11 +635,13 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 				continue;
 			}
 			List<BlockPos> plugs = fluidCells(level, pos, d, false);
-			if (plugs.isEmpty()) {
+			int needs = plugsNeedingBlocks(level, plugs);
+			if (needs == 0) {
 				chosen = d;
+				sealNow = !plugs.isEmpty();   // the Heart of the Sea / lava item keeps it dry: no blocks needed
 				break;
 			}
-			if (sealChoice == null && countFiller(level) >= plugs.size()) {
+			if (sealChoice == null && countFiller(level) >= needs) {
 				sealChoice = d;
 			} else if (sealChoice == null) {
 				failure = ST_NEEDS_BLOCKS;
@@ -620,6 +655,9 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			if (chosen != null) {
 				sealFluids(level, pos, chosen); // wall off lava/water with the drill's own blocks
 			}
+		}
+		if (chosen != null && sealNow) {
+			sealFluids(level, pos, chosen);
 		}
 		if (chosen == null && throughChoice != null) {
 			chosen = throughChoice;
@@ -927,6 +965,12 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	/** Replace lava/water around the next slice with solid blocks so nothing can flow into the tunnel. */
 	private void sealFluids(ServerLevel level, BlockPos pos, Direction dir) {
 		for (BlockPos c : fluidCells(level, pos, dir, false)) {
+			boolean lava = level.getFluidState(c).is(FluidTags.LAVA);
+			if (lava ? walksLava() : walksWater()) {
+				// magic: a pane of conjured glass holds the water/lava back, no blocks used
+				level.setBlock(c, (lava ? Blocks.ORANGE_STAINED_GLASS : Blocks.LIGHT_BLUE_STAINED_GLASS).defaultBlockState(), 3);
+				continue;
+			}
 			Block filler = takeFiller(level);
 			if (filler == null) {
 				return;

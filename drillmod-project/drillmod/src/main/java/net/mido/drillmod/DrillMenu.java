@@ -79,6 +79,29 @@ public class DrillMenu extends AbstractContainerMenu {
 					}
 				});
 			}
+			// two special slots: Heart of the Sea (water) and Magma Cream / Lava Bucket (lava)
+			addSlot(new Slot(container, DrillBlockEntity.WATER_SLOT, 134, 54) {
+				@Override
+				public boolean mayPlace(ItemStack stack) {
+					return DrillBlockEntity.isWaterItem(stack);
+				}
+
+				@Override
+				public int getMaxStackSize() {
+					return 1;
+				}
+			});
+			addSlot(new Slot(container, DrillBlockEntity.LAVA_SLOT, 152, 54) {
+				@Override
+				public boolean mayPlace(ItemStack stack) {
+					return DrillBlockEntity.isLavaItem(stack);
+				}
+
+				@Override
+				public int getMaxStackSize() {
+					return 1;
+				}
+			});
 		}
 		for (int r = 0; r < 3; r++) {
 			for (int c = 0; c < 9; c++) {
@@ -184,14 +207,16 @@ public class DrillMenu extends AbstractContainerMenu {
 		if (slot != null && slot.hasItem()) {
 			ItemStack stack = slot.getItem();
 			result = stack.copy();
-			int invStart = smart ? 33 : 28;
+			int invStart = smart ? 35 : 28;
 			if (index < invStart) {
 				if (!moveItemStackTo(stack, invStart, invStart + 36, true)) {
 					return ItemStack.EMPTY;
 				}
 			} else {
-				boolean fueled = FuelUtil.burnTicks(stack) > 0 && moveItemStackTo(stack, 0, 1, false);
-				if (!fueled && !moveItemStackTo(stack, 1, 28, false)) {
+				boolean special = smart && ((DrillBlockEntity.isWaterItem(stack) && moveItemStackTo(stack, 33, 34, false))
+						|| (DrillBlockEntity.isLavaItem(stack) && moveItemStackTo(stack, 34, 35, false)));
+				boolean fueled = !special && FuelUtil.burnTicks(stack) > 0 && moveItemStackTo(stack, 0, 1, false);
+				if (!special && !fueled && !moveItemStackTo(stack, 1, 28, false)) {
 					return ItemStack.EMPTY;
 				}
 			}
