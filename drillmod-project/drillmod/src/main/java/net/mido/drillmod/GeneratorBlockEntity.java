@@ -36,7 +36,7 @@ public class GeneratorBlockEntity extends BlockEntity implements ExtendedMenuPro
 	public static final int FUEL = 0, AXE = 1, PICK = 2, SHOVEL = 3, OUT_BASE = 4, OUT_SLOTS = 9, SIZE = 13;
 	public static final int ST_IDLE = 0, ST_WORKING = 1, ST_NO_FUEL = 2, ST_NO_TOOL = 3, ST_NO_LINK = 4,
 			ST_OUT_FULL = 5, ST_STOCKED = 6, ST_OFF = 7;
-	private static final int STOCK_TARGET = 640;   // 10 stacks of each block
+	private static final int STOCK_TARGET = 1_000_000;   // effectively: keep going until the storage is full
 
 	public final SimpleContainer inventory = new SimpleContainer(SIZE);
 	public boolean enabled;
@@ -50,6 +50,8 @@ public class GeneratorBlockEntity extends BlockEntity implements ExtendedMenuPro
 	public int status = ST_OFF;
 	public int styleCache;
 	private int deliverTimer;
+	private boolean working;
+	public java.util.Set<Long> forced = new java.util.HashSet<>();
 	private int ticketTimer;
 
 	public GeneratorBlockEntity(BlockPos pos, BlockState state) {
@@ -84,6 +86,26 @@ public class GeneratorBlockEntity extends BlockEntity implements ExtendedMenuPro
 	}
 
 	private void tick(ServerLevel level, BlockPos pos) {
+		working = false;
+		tickInner(level, pos);
+		if (!working && !forced.isEmpty()) {
+			ChunkKeeper.release(level, forced);   // not working: no need to keep its chunk loaded
+		}
+	}
+
+	@Override
+	public void setRemoved() {
+		super.setRemoved();
+		if (!forced.isEmpty() && level instanceof ServerLevel serverLevel) {
+			try {
+				ChunkKeeper.release(serverLevel, forced);
+			} catch (RuntimeException ignored) {
+				// shutting down
+			}
+		}
+	}
+
+	private void tickInner(ServerLevel level, BlockPos pos) {
 		if (!enabled) {
 			status = ST_OFF;
 			progress = 0;
@@ -160,10 +182,12 @@ public class GeneratorBlockEntity extends BlockEntity implements ExtendedMenuPro
 			return;
 		}
 		burnTime--;
+		working = true;
 		status = ST_WORKING;
 		// keep its own chunk loaded while it works (same trick as the drills)
 		if (--ticketTimer <= 0) {
 			ticketTimer = 10;
+			ChunkKeeper.keep(level, forced, pos, 0);
 			level.getChunkSource().addTicketWithRadius(TicketType.ENDER_PEARL, new ChunkPos(pos.getX() >> 4, pos.getZ() >> 4), 2);
 		}
 		int toolPct = 1000;
@@ -315,6 +339,7 @@ public class GeneratorBlockEntity extends BlockEntity implements ExtendedMenuPro
 		data.store("burn_total", Codec.INT, burnTotal);
 		data.store("burn_speed", Codec.INT, burnSpeed);
 		data.store("style_cache", Codec.INT, styleCache);
+		data.store("forced", Codec.LONG.listOf(), new ArrayList<>(forced));
 		if (builderPos != null) {
 			data.store("builder", BlockPos.CODEC, builderPos);
 		}
@@ -332,6 +357,7 @@ public class GeneratorBlockEntity extends BlockEntity implements ExtendedMenuPro
 		burnTotal = data.read("burn_total", Codec.INT).orElse(0);
 		burnSpeed = data.read("burn_speed", Codec.INT).orElse(100);
 		styleCache = data.read("style_cache", Codec.INT).orElse(0);
+		forced = new java.util.HashSet<>(data.read("forced", Codec.LONG.listOf()).orElse(List.of()));
 		builderPos = data.read("builder", BlockPos.CODEC).orElse(null);
 	}
 }

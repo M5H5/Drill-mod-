@@ -106,6 +106,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	public int spiralCount;
 
 	public int ticketTimer;
+	public Set<Long> forced = new HashSet<>();   // chunks this machine keeps loaded
 	public int style;                // Bridge Builder: which bridge look (BridgeStyle index)
 	public int bridgeSteps;
 	public int bridgeWidth;          // 0 = 3 wide, 1 = 5 wide, 2 = 7 wide
@@ -145,6 +146,18 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			}
 		}
 		return n;
+	}
+
+	@Override
+	public void setRemoved() {
+		super.setRemoved();
+		if (!forced.isEmpty() && level instanceof ServerLevel serverLevel) {
+			try {
+				ChunkKeeper.release(serverLevel, forced);
+			} catch (RuntimeException ignored) {
+				// shutting down: nothing to do
+			}
+		}
 	}
 
 	public boolean isBridge() {
@@ -341,6 +354,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		data.store("block_limit", Codec.BOOL, blockLimit);
 		data.store("drop_junk", Codec.BOOL, dropJunk);
 		data.store("save_mode", Codec.BOOL, saveMode);
+		data.store("forced", Codec.LONG.listOf(), new ArrayList<>(forced));
 		data.store("generators", BlockPos.CODEC.listOf(), generators);
 		if (owner != null) {
 			data.store("owner", Codec.STRING, owner.toString());
@@ -376,6 +390,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		blockLimit = data.read("block_limit", Codec.BOOL).orElse(true);
 		dropJunk = data.read("drop_junk", Codec.BOOL).orElse(false);
 		saveMode = data.read("save_mode", Codec.BOOL).orElse(false);
+		forced = new HashSet<>(data.read("forced", Codec.LONG.listOf()).orElse(List.of()));
 		generators = new ArrayList<>(data.read("generators", BlockPos.CODEC.listOf()).orElse(List.of()));
 		data.read("generator", BlockPos.CODEC).ifPresent(p -> {
 			if (!generators.contains(p)) {
@@ -448,7 +463,13 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	// ------------------------------------------------------------ ticking
 
 	public static void serverTick(Level level, BlockPos pos, BlockState state, DrillBlockEntity be) {
-		if (!(level instanceof ServerLevel serverLevel) || be.mode == MODE_IDLE || be.moved) {
+		if (!(level instanceof ServerLevel serverLevel) || be.moved) {
+			return;
+		}
+		if (be.mode == MODE_IDLE) {
+			if (!be.forced.isEmpty()) {
+				ChunkKeeper.release(serverLevel, be.forced);
+			}
 			return;
 		}
 		be.workLevel = serverLevel;
@@ -468,6 +489,9 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 				be.setChanged();
 			} else {
 				be.status = ST_NO_FUEL;
+				if (!be.forced.isEmpty()) {
+					ChunkKeeper.release(serverLevel, be.forced);
+				}
 				if (!be.noFuelNotified) {
 					be.noFuelNotified = true;
 					be.notifyOwner("no fuel");
@@ -483,6 +507,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		// so you don't have to stand next to it.
 		if (--be.ticketTimer <= 0) {
 			be.ticketTimer = 10;
+			ChunkKeeper.keep(serverLevel, be.forced, pos, 1);
 			serverLevel.getChunkSource().addTicketWithRadius(TicketType.ENDER_PEARL, new ChunkPos(pos.getX() >> 4, pos.getZ() >> 4), 2);
 		}
 		if (be.scanning) {
@@ -689,7 +714,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 			stopWith(ST_NEEDS_BLOCKS);
 			return;
 		}
-		placeTorchBehind(level, pos, chosen);
+		placeTorchBehind(level, pos, chosen, 1);
 		if (smart) {
 			stairPhase = chosen.getAxis() == Direction.Axis.Y ? 0 : 1;
 		}
@@ -1044,6 +1069,8 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		if (level.getBlockEntity(front) instanceof DrillBlockEntity next) {
 			next.copyFrom(this);
 			next.workLevel = level;
+			next.forced = this.forced;
+			this.forced = new HashSet<>();
 			next.recordPos(front);
 			if (next.isLooping()) {
 				next.stopWith(ST_LOOP);
@@ -1272,7 +1299,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 					need.add(c);
 				}
 			}
-			if (countItem(level, st.deck()) < need.size()) {
+			if (countItem(level, st.deck()) < need.size() + 2 * hwHull + 1) {
 				stopWith(ST_NEEDS_BLOCKS);
 				return;
 			}
@@ -1282,7 +1309,12 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 				level.setBlock(c, wall.defaultBlockState(), 3);
 			}
 			mineSlice(level, behind, dir, hwHull);
-			placeTorchBehind(level, pos, dir);
+			// the floor stays at the same height as on the bridge, so there is no step down inside tunnels
+			if (!buildDeck(level, next, dir, st, hwHull)) {
+				stopWith(ST_NEEDS_BLOCKS);
+				return;
+			}
+			placeTorchBehind(level, pos, dir, 0);
 		} else {
 			mineSlice(level, behind, dir, hw);
 			if (!buildDeck(level, next, dir, st, hw)) {
@@ -1432,11 +1464,11 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 
 	// ------------------------------------------------------------ torches (only where it is dark)
 
-	private void placeTorchBehind(ServerLevel level, BlockPos pos, Direction dir) {
+	private void placeTorchBehind(ServerLevel level, BlockPos pos, Direction dir, int drop) {
 		if (!dir.getAxis().isHorizontal()) {
 			return;
 		}
-		BlockPos cell = pos.relative(dir.getOpposite()).below();
+		BlockPos cell = pos.relative(dir.getOpposite()).below(drop);
 		if (!level.hasChunkAt(cell)) {
 			return;
 		}
