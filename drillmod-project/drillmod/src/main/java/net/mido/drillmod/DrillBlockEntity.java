@@ -967,8 +967,8 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		for (BlockPos c : fluidCells(level, pos, dir, false)) {
 			boolean lava = level.getFluidState(c).is(FluidTags.LAVA);
 			if (lava ? walksLava() : walksWater()) {
-				// magic: a pane of conjured glass holds the water/lava back, no blocks used
-				level.setBlock(c, (lava ? Blocks.ORANGE_STAINED_GLASS : Blocks.LIGHT_BLUE_STAINED_GLASS).defaultBlockState(), 3);
+				// magic: a block of conjured glass holds the water/lava back, no blocks used
+				level.setBlock(c, Blocks.GLASS.defaultBlockState(), 3);
 				continue;
 			}
 			Block filler = takeFiller(level);
