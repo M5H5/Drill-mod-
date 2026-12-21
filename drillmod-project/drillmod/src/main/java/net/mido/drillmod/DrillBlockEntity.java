@@ -10,6 +10,12 @@ import com.mojang.logging.LogUtils;
 import com.mojang.serialization.Codec;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.network.chat.Component;
@@ -50,7 +56,9 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	public static final int ORE_SLOTS = 5;
 	public static final int WATER_SLOT = 33;  // Smart Drill: Heart of the Sea
 	public static final int LAVA_SLOT = 34;   // Smart Drill: Magma Cream / Lava Bucket
-	public static final int SIZE = 35;
+	public static final int BOOK_BASE = 35;   // Smart Drill: 9 slots for enchanted books
+	public static final int BOOK_SLOTS = 9;
+	public static final int SIZE = 44;
 	public static final int MAX_CHESTS = 256;   // effectively unlimited
 
 	public static final int MODE_IDLE = 0, MODE_WORK = 1, MODE_RETURN = 2;
@@ -106,6 +114,8 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	public int spiralCount;
 
 	public int ticketTimer;
+	public int effLevel;             // Efficiency from the books (faster)
+	public int unbLevel;             // Unbreaking from the books (fuel lasts longer)
 	public Set<Long> forced = new HashSet<>();   // chunks this machine keeps loaded
 	public int style;                // Bridge Builder: which bridge look (BridgeStyle index)
 	public int bridgeSteps;
@@ -116,6 +126,50 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 
 	public DrillBlockEntity(BlockPos pos, BlockState state) {
 		super(DrillMod.DRILL_BE, pos, state);
+	}
+
+	/** Highest level of an enchantment found on the books in the book slots. */
+	public int enchantLevel(ResourceKey<Enchantment> key) {
+		int best = 0;
+		for (int i = 0; i < BOOK_SLOTS; i++) {
+			ItemEnchantments stored = inventory.getItem(BOOK_BASE + i).get(DataComponents.STORED_ENCHANTMENTS);
+			if (stored == null) {
+				continue;
+			}
+			for (Holder<Enchantment> h : stored.keySet()) {
+				if (h.is(key)) {
+					best = Math.max(best, stored.getLevel(h));
+				}
+			}
+		}
+		return best;
+	}
+
+	private void refreshEnchants() {
+		effLevel = isSmart() ? enchantLevel(Enchantments.EFFICIENCY) : 0;
+		unbLevel = isSmart() ? enchantLevel(Enchantments.UNBREAKING) : 0;
+	}
+
+	/** The pickaxe the drill "mines with": a diamond pickaxe carrying every enchantment from its books (Silk Touch, Fortune...). */
+	private ItemStack miningTool() {
+		ItemStack tool = new ItemStack(Items.DIAMOND_PICKAXE);
+		if (!isSmart()) {
+			return tool;
+		}
+		java.util.Map<Holder<Enchantment>, Integer> best = new java.util.HashMap<>();
+		for (int i = 0; i < BOOK_SLOTS; i++) {
+			ItemEnchantments stored = inventory.getItem(BOOK_BASE + i).get(DataComponents.STORED_ENCHANTMENTS);
+			if (stored == null) {
+				continue;
+			}
+			for (Holder<Enchantment> h : stored.keySet()) {
+				best.merge(h, stored.getLevel(h), Math::max);
+			}
+		}
+		for (java.util.Map.Entry<Holder<Enchantment>, Integer> e : best.entrySet()) {
+			tool.enchant(e.getKey(), e.getValue());
+		}
+		return tool;
 	}
 
 	/** The item that lets the Smart Drill walk through water. */
@@ -255,6 +309,10 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 
 	/** What each ore drops (no silk touch). */
 	private static boolean dropsOf(int ore, Item item) {
+		if (ore >= 0 && ore < DrillMod.ORES.size() && item instanceof BlockItem bi
+				&& DrillMod.ORES.get(ore).test().test(bi.getBlock().defaultBlockState())) {
+			return true;   // Silk Touch: the ore block itself
+		}
 		return switch (ore) {
 			case 0 -> item == Items.COAL;
 			case 1 -> item == Items.RAW_IRON;
@@ -443,6 +501,8 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		spiralDir = o.spiralDir;
 		spiralCount = o.spiralCount;
 		ticketTimer = o.ticketTimer;
+		effLevel = o.effLevel;
+		unbLevel = o.unbLevel;
 		style = o.style;
 		bridgeSteps = o.bridgeSteps;
 		bridgeWidth = o.bridgeWidth;
@@ -499,7 +559,9 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 				return;
 			}
 		}
-		be.burnTime--;
+		if (be.unbLevel <= 0 || serverLevel.getRandom().nextInt(be.unbLevel + 1) == 0) {
+			be.burnTime--;   // Unbreaking books: the fuel burns slower
+		}
 		if (be.status == ST_NO_FUEL) {
 			be.status = ST_OK;
 		}
@@ -508,6 +570,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		if (--be.ticketTimer <= 0) {
 			be.ticketTimer = 10;
 			ChunkKeeper.keep(serverLevel, be.forced, pos, 1);
+			be.refreshEnchants();
 			serverLevel.getChunkSource().addTicketWithRadius(TicketType.ENDER_PEARL, new ChunkPos(pos.getX() >> 4, pos.getZ() >> 4), 2);
 		}
 		if (be.scanning) {
@@ -518,7 +581,8 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 		}
 		// Coal = normal speed. Better fuel is a bit faster, worse fuel is slower.
 		int base = be.isSmart() ? 10 : 14;
-		be.cooldown = Math.max(3, base * 100 / Math.max(30, be.burnSpeed));
+		int speed = be.burnSpeed * (100 + 15 * be.effLevel) / 100;   // Efficiency books: +15% per level
+		be.cooldown = Math.max(3, base * 100 / Math.max(30, speed));
 		be.step(serverLevel, pos, state);
 	}
 
@@ -1011,7 +1075,7 @@ public class DrillBlockEntity extends BlockEntity implements ExtendedMenuProvide
 	}
 
 	private void mineSlice(ServerLevel level, BlockPos pos, Direction dir, int hw) {
-		ItemStack tool = new ItemStack(Items.DIAMOND_PICKAXE);
+		ItemStack tool = miningTool();
 		for (BlockPos c : plane(pos.relative(dir), dir, 1, hw)) {
 			BlockState s = level.getBlockState(c);
 			if (isProtected(s)) {

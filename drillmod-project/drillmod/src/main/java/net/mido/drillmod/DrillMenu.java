@@ -53,8 +53,8 @@ public class DrillMenu extends AbstractContainerMenu {
 		this.bridge = bridge;
 		addDataSlots(data);
 
-		int storageY = smart ? 72 : 54;
-		int invY = smart ? 139 : 121;
+		int storageY = smart ? 90 : 54;
+		int invY = smart ? 157 : 121;
 
 		// row 0: fuel slot at the left
 		addSlot(new Slot(container, DrillBlockEntity.FUEL_SLOT, 8, 18) {
@@ -102,6 +102,20 @@ public class DrillMenu extends AbstractContainerMenu {
 					return 1;
 				}
 			});
+			// a row of 9 slots for enchanted books (Silk Touch, Fortune, Efficiency, Unbreaking...)
+			for (int i = 0; i < DrillBlockEntity.BOOK_SLOTS; i++) {
+				addSlot(new Slot(container, DrillBlockEntity.BOOK_BASE + i, 8 + i * 18, 72) {
+					@Override
+					public boolean mayPlace(ItemStack stack) {
+						return stack.is(net.minecraft.world.item.Items.ENCHANTED_BOOK);
+					}
+
+					@Override
+					public int getMaxStackSize() {
+						return 1;
+					}
+				});
+			}
 		}
 		for (int r = 0; r < 3; r++) {
 			for (int c = 0; c < 9; c++) {
@@ -207,13 +221,14 @@ public class DrillMenu extends AbstractContainerMenu {
 		if (slot != null && slot.hasItem()) {
 			ItemStack stack = slot.getItem();
 			result = stack.copy();
-			int invStart = smart ? 35 : 28;
+			int invStart = smart ? 44 : 28;
 			if (index < invStart) {
 				if (!moveItemStackTo(stack, invStart, invStart + 36, true)) {
 					return ItemStack.EMPTY;
 				}
 			} else {
-				boolean special = smart && ((DrillBlockEntity.isWaterItem(stack) && moveItemStackTo(stack, 33, 34, false))
+				boolean special = smart && ((stack.is(net.minecraft.world.item.Items.ENCHANTED_BOOK) && moveItemStackTo(stack, 35, 44, false))
+						|| (DrillBlockEntity.isWaterItem(stack) && moveItemStackTo(stack, 33, 34, false))
 						|| (DrillBlockEntity.isLavaItem(stack) && moveItemStackTo(stack, 34, 35, false)));
 				boolean fueled = !special && FuelUtil.burnTicks(stack) > 0 && moveItemStackTo(stack, 0, 1, false);
 				if (!special && !fueled && !moveItemStackTo(stack, 1, 28, false)) {

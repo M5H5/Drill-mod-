@@ -31,8 +31,8 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 	private final List<Button> styleButtons = new ArrayList<>();
 
 	public DrillScreen(DrillMenu menu, Inventory inventory, Component title) {
-		super(menu, inventory, title, 176, 114 + (menu.smartLayout() ? 6 : 5) * 18);
-		this.rows = menu.smartLayout() ? 6 : 5;
+		super(menu, inventory, title, 176, 114 + (menu.smartLayout() ? 7 : 5) * 18);
+		this.rows = menu.smartLayout() ? 7 : 5;
 	}
 
 	@Override
@@ -164,6 +164,10 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 			graphics.text(this.font, Component.literal("Heart of the Sea = walks through water"), x, y + 11, 0xFF55FFFF, true);
 			graphics.text(this.font, Component.literal("Magma Cream / Lava Bucket = walks"), x, y + 22, 0xFFFFAA00, true);
 			graphics.text(this.font, Component.literal("through lava"), x, y + 33, 0xFFFFAA00, true);
+			graphics.text(this.font, Component.literal("Row of 9 slots = enchanted books:"), x, y + 47, 0xFFFFFFFF, true);
+			graphics.text(this.font, Component.literal("Silk Touch, Fortune (more drops),"), x, y + 58, 0xFFAAFFAA, true);
+			graphics.text(this.font, Component.literal("Efficiency (faster), Unbreaking"), x, y + 69, 0xFFAAFFAA, true);
+			graphics.text(this.font, Component.literal("(fuel lasts longer)"), x, y + 80, 0xFFAAFFAA, true);
 		}
 	}
 
@@ -188,7 +192,15 @@ public class DrillScreen extends AbstractContainerScreen<DrillMenu> {
 	@Override
 	public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
 		int h = rows * 18 + 17;
-		graphics.blit(RenderPipelines.GUI_TEXTURED, TEXTURE, this.leftPos, this.topPos, 0, 0, 176, h, 256, 256);
+		if (rows <= 6) {
+			graphics.blit(RenderPipelines.GUI_TEXTURED, TEXTURE, this.leftPos, this.topPos, 0, 0, 176, h, 256, 256);
+		} else {
+			// the chest texture only has 6 rows: draw 6, then repeat the last row for the extra ones
+			graphics.blit(RenderPipelines.GUI_TEXTURED, TEXTURE, this.leftPos, this.topPos, 0, 0, 176, 125, 256, 256);
+			for (int r = 6; r < rows; r++) {
+				graphics.blit(RenderPipelines.GUI_TEXTURED, TEXTURE, this.leftPos, this.topPos + 125 + (r - 6) * 18, 0, 107, 176, 18, 256, 256);
+			}
+		}
 		graphics.blit(RenderPipelines.GUI_TEXTURED, TEXTURE, this.leftPos, this.topPos + h, 0, 126, 176, 96, 256, 256);
 	}
 }
