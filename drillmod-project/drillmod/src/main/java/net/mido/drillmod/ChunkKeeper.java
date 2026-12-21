@@ -42,15 +42,9 @@ final class ChunkKeeper {
 				it.remove();
 			}
 		}
-		var existing = level.getForcedChunks();
 		for (long k : want) {
-			boolean mine = forced.contains(k);
-			if (!existing.contains(k)) {
-				level.setChunkForced(chunkX(k), chunkZ(k), true);
-				forced.add(k);
-			} else if (!mine) {
-				continue; // someone else (e.g. /forceload) already holds it: leave it alone
-			}
+			level.setChunkForced(chunkX(k), chunkZ(k), true);   // harmless if it is already forced
+			forced.add(k);
 		}
 	}
 
